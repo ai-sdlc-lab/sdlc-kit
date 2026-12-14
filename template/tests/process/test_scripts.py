@@ -192,3 +192,15 @@ def test_junit_merge_refuses_entities_and_merges_suites(tmp_path):
     run = lambda *f: subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/junit_merge.py"), str(out), *map(str, f)])  # noqa: E731
     assert run(ok, bomb).returncode != 0
     assert run(ok).returncode == 0 and 'name="test_a"' in out.read_text()
+
+
+def test_preflight_requires_the_sandbox(tmp_path):
+    s = json.loads((preflight.ROOT / ".claude/settings.json").read_text())
+    assert preflight.settings_problems() == []
+    s["sandbox"]["allowUnsandboxedCommands"] = True
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".claude/settings.json").write_text(json.dumps(s))
+    assert any("sandbox must be enabled" in e for e in preflight.settings_problems(tmp_path))
+    del s["sandbox"]
+    (tmp_path / ".claude/settings.json").write_text(json.dumps(s))
+    assert any("sandbox" in e for e in preflight.settings_problems(tmp_path))

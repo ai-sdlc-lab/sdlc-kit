@@ -2,6 +2,15 @@
 # Local AWS commands: export AWS_PROFILE=sdlc-lab-admin (aws login). CI injects role credentials.
 # @@END:deploy@@
 PY ?= $(if $(wildcard .venv/bin/python),$(CURDIR)/.venv/bin/python,python3.14)  # make venv once
+# macOS only (the Claude sandbox; CI on Linux is unchanged): pip caches in the temp folder, since the
+# sandbox can't write to ~/Library/Caches; trusted CAs from macOS, since the sandbox inherits the
+# Read(**/*.pem) deny, which hides pip's own bundle in .venv.
+ifeq ($(shell uname),Darwin)
+export PIP_CACHE_DIR ?= $(or $(TMPDIR),/tmp)/pip
+export PIP_TOOLS_CACHE_DIR ?= $(or $(TMPDIR),/tmp)/pip-tools
+export PIP_CERT ?= /etc/ssl/cert.pem
+export PIP_USE_DEPRECATED ?= legacy-certs
+endif
 # @@IF:deploy@@
 TF := terraform -chdir=infra
 # @@END:deploy@@

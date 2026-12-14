@@ -89,6 +89,11 @@ def test_render_fills_every_placeholder(tmp_path):
     assert "repo: notes-app  #" in (dest / "stages.yml").read_text()
     assert "<title>Notes</title>" in (dest / "web/index.html").read_text()
     assert "- Users: authenticated: email login with Amazon Cognito" in (dest / "docs/architecture.md").read_text()
+    start = "--settings .claude/sandbox-network.json"
+    assert (dest / ".claude/sandbox-network.json").is_file()
+    assert start in (dest / "README.md").read_text() and start in (dest / "docs/pipeline.md").read_text()
+    assert "https://github.com/ai-sdlc-lab/notes-app.git" in (dest / "CLAUDE.md").read_text()
+    assert "ifeq ($(shell uname),Darwin)" in (dest / "Makefile").read_text()
     for f in dest.rglob("*"):
         if f.is_file():
             assert "@@" not in f.read_text(errors="ignore"), f

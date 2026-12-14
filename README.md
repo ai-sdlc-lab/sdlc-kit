@@ -17,7 +17,8 @@ Files copied unchanged into a project, at the same paths:
 |---|---|
 | `.claude/skills/stage/` | `/stage` skill and the INT/SPEC/PLAN templates |
 | `.claude/agents/` | author, intent-completeness, spec-completeness, architecture-conformance |
-| `.claude/hooks/protect-paths.py`, `.claude/settings.json` | guardrails: protected paths, author scope, explicit allow list |
+| `.claude/hooks/protect-paths.py`, `.claude/settings.json` | guardrails: protected paths, author scope, explicit allow list, macOS sandbox |
+| `.claude/sandbox-network.json` | the websites the sandbox may reach; sessions start with `--settings .claude/sandbox-network.json` |
 | `scripts/` | `stage_step.py` (one call per step), final PR body, stage log, preflight, appsec-baseline checkout and lock check, JUnit merge |
 | `stages.yml` | stages, reviewers, rounds; `repo:` is the project's GitHub name |
 | `.github/workflows/security.yml` | CI: workflow tests, review verifier, scanners, `stage gate` |
