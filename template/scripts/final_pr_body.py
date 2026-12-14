@@ -83,8 +83,19 @@ def decide_first(paths: list[str], root: Path, base_exceptions: str) -> list[str
                     (deferred if f.get("issue") else untracked).append(f"#{inert(f.get('issue'))} {ref}" if f.get("issue") else ref)
             except (ValueError, AttributeError, TypeError):
                 open_items.append(f"malformed report: {inert(p)}")
-    lines = ["## Decide at this merge", "", "**Open findings (high/critical, not fixed in 3 rounds)**", ""]
+    lines = ["## Decide at this merge", "", "**Open findings (high/critical, still open after the re-check)**", ""]
     lines += [f"- {x}" for x in open_items] or ["- none"]
+    unreviewed = []
+    for p in paths:
+        if p.endswith(".unreviewed.json") and "/reviews/" in p and (root / p).is_file():
+            try:
+                for f in json.loads((root / p).read_text()).get("fixed_not_rereviewed", []):
+                    unreviewed.append(f"{inert(f.get('reviewer'))} {inert(f.get('id'))} [{inert(f.get('severity'))}] "
+                                      f"{inert(f.get('sr_ref'))} {inert(f.get('file'))}: {inert(f.get('summary', ''))}")
+            except (ValueError, AttributeError, TypeError):
+                unreviewed.append(f"malformed list: {inert(p)}")
+    lines += ["", "**Fixed by the author, not re-reviewed (low/medium, one review per stage)**", ""]
+    lines += [f"- {x}" for x in unreviewed] or ["- none"]
     lines += ["", "**Old debt moved to issues (not blocking)**", ""] + ([f"- {x}" for x in deferred] or ["- none"])
     lines += ["", "**Old debt, not tracked (low / info, no issue)**", ""] + ([f"- {x}" for x in untracked] or ["- none"])
     lines += ["", "**Open questions for the owner (from the change's documents)**", ""]

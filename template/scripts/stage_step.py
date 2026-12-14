@@ -104,8 +104,25 @@ def start(a) -> int:
 # --- review --------------------------------------------------------------------------------------
 
 
+TO_FIX = ("escalate", "block", "questions")
+
+
+def round_errors(rnd: int, names: list[str], state: dict, max_rounds: int) -> list[str]:
+    """SPEC-A3: one review per stage. Round 2 is only the re-check of a reviewer's high/critical findings."""
+    if rnd > max_rounds:
+        return [f"round {rnd}: at most {max_rounds} (one review, then one re-check of high/critical fixes)"]
+    if rnd == 1:
+        return []
+    return [f"{n}: round {rnd} is only for re-checking high/critical findings, and it had none"
+            for n in names if not state.get(n, {}).get("recheck")]
+
+
 def review(a) -> int:
     pairs = [x.partition("=")[::2] for x in a.outputs]
+    state = load_state(a.change, a.stage)
+    bad = round_errors(a.round, [n for n, _ in pairs], state, int(load_yaml(ROOT / "stages.yml").get("max_rounds", 2)))
+    if bad:
+        return out({"ok": False, "errors": bad})
     errs, redactions = [], 0
     for name, path in pairs:
         r = py(".appsec-baseline/stage/validate.py", "output", path)
@@ -121,17 +138,19 @@ def review(a) -> int:
         g = json.loads(r.stdout)
     except ValueError:
         return out({"ok": False, "errors": errs + [f"gate output unreadable: {r.stderr.strip()[-300:]}"]})
-    state = load_state(a.change, a.stage)
     for name, path in pairs:
         statuses = {k.split("/", 1)[1]: v for k, v in g["statuses"].items() if k.startswith(name + "/")}
-        ledger = state.get(name, {}).get("deferred", {})
+        ledger, recheck = state.get(name, {}).get("deferred", {}), []
         try:
             for f in json.loads(Path(path).read_text()).get("findings", []):
-                if statuses.get(f["id"], {}).get("status") == "deferred":
+                st = statuses.get(f["id"], {}).get("status")
+                if st == "deferred":
                     ledger[debt_key(f)] = f
+                elif st in TO_FIX and f["severity"] in ("high", "critical"):
+                    recheck.append(f["id"])
         except (OSError, ValueError, KeyError):
             pass
-        state[name] = {"round": a.round, "output": path, "statuses": statuses, "deferred": ledger}
+        state[name] = {"round": a.round, "output": path, "statuses": statuses, "deferred": ledger, "recheck": recheck}
     TMP.mkdir(exist_ok=True)
     state_path(a.change, a.stage).write_text(json.dumps(state, indent=1))
     to_fix, deferred = [], []
@@ -144,7 +163,7 @@ def review(a) -> int:
             st = state[name]["statuses"].get(f["id"], {}).get("status")
             item = {"reviewer": name, "id": f["id"], "severity": f["severity"], "sr": f["sr_ref"], "file": f["file"],
                     "line": f["line"], "status": st, "recommendation": str(f.get("recommendation", ""))[:300]}
-            (deferred if st == "deferred" else to_fix if st in ("escalate", "block", "questions") else []).append(item)
+            (deferred if st == "deferred" else to_fix if st in TO_FIX else []).append(item)
     return out({"ok": g["decision"] == "allow" and not errs, "decision": g["decision"], "errors": errs,
                 "to_fix": to_fix, "deferred": deferred,
                 "other": [x for x in g["escalate"] if not any(x.startswith(n + " ") for n, _ in pairs)][:10]})
@@ -185,17 +204,20 @@ def issue_title(f: dict) -> str:
     return f"security-finding: {f['sr_ref']} {text}"
 
 
-def report_findings(doc: dict, statuses: dict) -> tuple[list[dict], list[str]]:
-    """Report findings from a reviewer's last output and the gate's statuses. Pure; issues added later."""
-    keep, errs = [], []
+def report_findings(doc: dict, statuses: dict) -> tuple[list[dict], list[dict]]:
+    """Report findings from a reviewer's last output and the gate's statuses. Pure; issues added later.
+    SPEC-A3: a high/critical finding still to fix stays open; a lower one went to the author once and is listed
+    as fixed, not re-reviewed (second list), never re-reviewed and never an exception."""
+    keep, unreviewed = [], []
     for f in doc.get("findings", []):
         st = statuses.get(f["id"], {})
         status = st.get("status")
-        if status in ("escalate", "block", "questions"):
+        if status in TO_FIX:
             if f["severity"] in ("high", "critical"):
                 status = "open"
             else:
-                errs.append(f"{f['id']} [{f['severity']}] is still to fix: fix it or add an exception, then review again")
+                unreviewed.append({k: f[k] for k in ("id", "severity", "sr_ref", "file", "line")}
+                                  | {"summary": str(f.get("summary") or f.get("evidence", ""))[:200]})
                 continue
         r = {k: f[k] for k in ("id", "severity", "sr_ref", "file", "line", "evidence")} | {"status": status}
         for k in ("blocking", "needs_human", "pre_existing", "summary"):
@@ -204,7 +226,7 @@ def report_findings(doc: dict, statuses: dict) -> tuple[list[dict], list[str]]:
         if st.get("exception"):
             r["exception"] = st["exception"]
         keep.append(r)
-    return keep, errs
+    return keep, unreviewed
 
 
 def code_scope(change: str, regex: str) -> list[str]:
@@ -241,12 +263,12 @@ def report(a) -> int:
     ch, lock = folder(a.change), (ROOT / "appsec-baseline.lock").read_text().strip()
     rel = ch.relative_to(ROOT).as_posix()
     conditional = load_yaml(ROOT / "stages.yml")["stages"]["code"].get("conditional", {})
-    written, errs = [], []
+    written, errs, unreviewed = [], [], []
     for rev, s in state.items():
         doc = json.loads(Path(s["output"]).read_text())
-        findings, e = report_findings(doc, s["statuses"])
+        findings, u = report_findings(doc, s["statuses"])
         findings = with_ledger(findings, s.get("deferred", {}))
-        errs += [f"{rev} {x}" for x in e]
+        unreviewed += [{"reviewer": rev} | x for x in u]
         for f in findings:
             if f["status"] == "deferred" and f["severity"] not in ("low", "info"):  # low/info: final PR only
                 f["issue"] = issue_for(f, a.change, rev)
@@ -270,8 +292,15 @@ def report(a) -> int:
         if r.returncode:
             errs.append(f"{path.name}: {r.stderr.strip()[-300:]}")
         written.append(path.relative_to(ROOT).as_posix())
+    up = ch / "reviews" / f"{STAGE_PREFIX[a.stage]}-{a.change}.unreviewed.json"
+    if unreviewed:  # final_pr_body lists these under "fixed, not re-reviewed"
+        up.parent.mkdir(exist_ok=True)
+        up.write_text(json.dumps({"stage": a.stage, "change": a.change, "fixed_not_rereviewed": unreviewed}, indent=1) + "\n")
+        written.append(up.relative_to(ROOT).as_posix())
+    elif up.exists():
+        up.unlink()
     return out({"ok": not errs, "written": written, "errors": errs,
-                "open": [f"{p}" for p in written if json.loads((ROOT / p).read_text())["verdict"] == "open"]})
+                "open": [p for p in written if json.loads((ROOT / p).read_text()).get("verdict") == "open"]})
 
 
 # --- ship / final --------------------------------------------------------------------------------

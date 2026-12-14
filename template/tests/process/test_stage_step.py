@@ -15,16 +15,30 @@ def test_report_findings_maps_gate_statuses():
                         f(id="A-004")]}
     st = {"A-001": {"status": "carried"}, "A-002": {"status": "escalate"}, "A-003": {"status": "deferred"},
           "A-004": {"status": "accepted-risk", "exception": "EXC-002"}}
-    keep, errs = stage_step.report_findings(doc, st)
+    keep, unreviewed = stage_step.report_findings(doc, st)
     got = {k["id"]: (k["status"], k.get("exception"), k.get("pre_existing")) for k in keep}
     assert got == {"A-001": ("carried", None, None), "A-002": ("open", None, None), "A-003": ("deferred", None, True),
                    "A-004": ("accepted-risk", "EXC-002", None)}
-    assert errs == [] and "recommendation" not in keep[0]
+    assert unreviewed == [] and "recommendation" not in keep[0]
 
 
-def test_report_findings_refuses_unfixed_medium():
-    keep, errs = stage_step.report_findings({"findings": [f()]}, {"AUD-001": {"status": "escalate"}})
-    assert keep == [] and "still to fix" in errs[0]
+def test_one_review_medium_is_fixed_not_rereviewed():
+    """SPEC-A3: a low/medium finding goes to the author once; no second review, no exception, listed in the final PR."""
+    keep, unreviewed = stage_step.report_findings({"findings": [f(summary="headers missing")]},
+                                                  {"AUD-001": {"status": "escalate"}})
+    assert keep == []
+    assert unreviewed == [{"id": "AUD-001", "severity": "medium", "sr_ref": "SR-004", "file": "docs/x.md", "line": 3,
+                           "summary": "headers missing"}]
+
+
+def test_one_review_round_rules():
+    """SPEC-A3: round 1 for all; round 2 only re-checks a reviewer's high/critical findings; no round 3."""
+    state = {"security-architect": {"recheck": ["ARC-001"]}, "spec-completeness": {"recheck": []}}
+    assert stage_step.round_errors(1, ["spec-completeness"], {}, 2) == []
+    assert stage_step.round_errors(2, ["security-architect"], state, 2) == []
+    assert "only for re-checking" in stage_step.round_errors(2, ["spec-completeness"], state, 2)[0]
+    assert "only for re-checking" in stage_step.round_errors(2, ["security-code-reviewer"], state, 2)[0]
+    assert "at most 2" in stage_step.round_errors(3, ["security-architect"], state, 2)[0]
 
 
 def test_stage_prs_never_target_main():
