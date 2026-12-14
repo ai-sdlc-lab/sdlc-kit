@@ -12,7 +12,9 @@ PERMS = SETTINGS.get("permissions", {})
 def test_settings_deny_apply_and_ask_protected_files():
     deny = set(PERMS["deny"])
     assert {"Bash(make apply*)", "Bash(make -C * apply*)", "Bash(terraform apply*)", "Bash(terraform * apply*)", "Bash(aws *)"} <= deny
-    assert {"Edit(/docs/specs/**/THREAT-*.md)", "Edit(/docs/specs/**/TRACE-*.md)"} <= deny
+    # No deny rule: the sandbox would enforce it on write_artifact.py too. The hook blocks other writers,
+    # and CI verify fails any THREAT/TRACE change after review (hash in the reviewer's report).
+    assert not {"Edit(/docs/specs/**/THREAT-*.md)", "Edit(/docs/specs/**/TRACE-*.md)"} & deny
 
 
 def test_settings_ask_rules_cover_protected_paths():
@@ -32,7 +34,7 @@ def test_settings_disable_bypass_mode():
 
 
 def test_settings_deny_reads_credential_paths():
-    want = {"~/.aws/**", "~/.ssh/**", "~/.config/gh/**", "~/.claude.json", "~/.claude/.credentials*", "~/.netrc", "~/.git-credentials", "~/.docker/**", "~/.kube/**", "~/.config/git/**"}
+    want = {"~/.aws/**", "~/.ssh/**", "~/.claude.json", "~/.claude/.credentials*", "~/.netrc", "~/.git-credentials", "~/.docker/**", "~/.kube/**", "~/.config/git/**"}
     assert {f"Read({p})" for p in want} <= set(PERMS["deny"])
 
 

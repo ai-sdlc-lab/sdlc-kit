@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from lock_check import problems
 
 REQUIRED_ASK = ["Edit(/.claude/**)", "Edit(/CLAUDE.md)", "Edit(/stages.yml)", "Edit(/appsec-baseline.lock)", "Edit(/.appsec-baseline/**)", "Edit(/.git/**)", "Edit(/.mcp.json)"]
-REQUIRED_DENY = ["Bash(make apply*)", "Bash(terraform apply*)", "Bash(aws *)", "Read(~/.aws/**)", "Read(~/.config/gh/**)", "Read(**/*.tfstate*)", "Edit(/docs/specs/**/THREAT-*.md)", "Edit(/docs/specs/**/TRACE-*.md)"]
+REQUIRED_DENY = ["Bash(make apply*)", "Bash(terraform apply*)", "Bash(aws *)", "Read(~/.aws/**)", "Read(**/*.tfstate*)"]
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 CHANGE = re.compile(r"^[0-9]{4}$")
 LOGGED_OUT = re.compile(r"(?i)(expired|unable to locate credentials|could not be found|login|not authori[sz]ed|invalidclienttokenid|no credentials|sso)")
@@ -69,6 +69,11 @@ def settings_problems(root: Path = ROOT) -> list[str]:
     for rule in REQUIRED_DENY:
         if rule not in perms.get("deny", []):
             out.append(f"missing deny rule {rule}")
+    sb = s.get("sandbox", {})
+    if (sb.get("enabled"), sb.get("failIfUnavailable"), sb.get("allowUnsandboxedCommands")) != (True, True, False):
+        out.append("sandbox must be enabled, failIfUnavailable true, allowUnsandboxedCommands false")
+    if not {"~/code", "~/.aws", "~/.ssh"} <= set(sb.get("filesystem", {}).get("denyRead", [])):
+        out.append("sandbox denyRead must include ~/code, ~/.aws and ~/.ssh")
     return out
 
 

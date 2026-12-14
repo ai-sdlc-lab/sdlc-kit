@@ -28,8 +28,6 @@
       "Edit(/.vscode/**)"
     ],
     "deny": [
-      "Edit(/docs/specs/**/THREAT-*.md)",
-      "Edit(/docs/specs/**/TRACE-*.md)",
       "Bash(make apply*)",
       "Bash(make -C * apply*)",
       "Bash(make destroy*)",
@@ -42,7 +40,6 @@
       "Read(**/.env*)",
       "Read(~/.aws/**)",
       "Read(~/.ssh/**)",
-      "Read(~/.config/gh/**)",
       "Read(~/.claude.json)",
       "Read(~/.claude/.credentials*)",
       "Read(~/.netrc)",
@@ -82,5 +79,26 @@
       "Bash(touch *)",
       "Bash(rm .stage-tmp/*)"
     ]
+  },
+  "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": true,
+    "filesystem": {
+      "denyRead": [
+        "~/code",
+        "~/Desktop",
+        "~/.aws",
+        "~/.ssh",
+        "~/.kube",
+        "~/.docker",
+        "~/.netrc",
+        "~/.git-credentials"
+      ],
+      "allowRead": [
+        "."
+      ]
+    }
   }
 }

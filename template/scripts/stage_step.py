@@ -89,10 +89,10 @@ def start(a) -> int:
     py("scripts/stage_log.py", "stage.start", "success", f"change={a.change}", f"stage={a.stage}")
     feat, stage_branch = feature(a.change, a.slug), f"stage/{a.change}-{a.stage}"
     if a.stage == "intent" and run("git", "rev-parse", "--verify", "--quiet", feat).returncode:
-        steps = [("git", "checkout", "main"), ("git", "pull", "--ff-only"), ("git", "checkout", "-b", feat)]
+        steps = [("git", "checkout", "main"), ("git", "pull", "--ff-only", "origin", "main"), ("git", "checkout", "-b", feat)]
     else:
-        steps = [("git", "checkout", feat), ("git", "pull", "--ff-only")]
-    steps.append(("git", "push", "-u", "origin", feat))  # the stage PR needs the feature branch on GitHub
+        steps = [("git", "checkout", feat), ("git", "pull", "--ff-only", "origin", feat)]
+    steps.append(("git", "push", "origin", feat))  # the stage PR needs it on GitHub; no -u: the sandbox blocks .git/config, so pulls name the branch
     steps.append(("git", "checkout", "-B", stage_branch))
     for s in steps:
         r = run(*s)
@@ -304,7 +304,7 @@ def ship(a) -> int:
         r = run("git", "commit", "-m", a.title)
         if r.returncode:
             return out({"ok": False, "errors": [r.stderr.strip()[-300:]]})
-    r = run("git", "push", "-u", "origin", branch)
+    r = run("git", "push", "origin", branch)
     if r.returncode:
         return out({"ok": False, "errors": [r.stderr.strip()[-300:]]})
     info = open_pr(branch)
@@ -347,7 +347,7 @@ def ship(a) -> int:
         run("git", "push", "origin", "--delete", branch)
         time.sleep(5)
     run("git", "checkout", feat)
-    run("git", "pull", "--ff-only")
+    run("git", "pull", "--ff-only", "origin", feat)
     run("git", "branch", "-D", branch)  # gh skips this too when its remote delete fails
     py("scripts/stage_log.py", "pr.merged", "success", f"change={a.change}", f"stage={a.stage}")
     return out({"ok": True, "pr": num, "merged_into": feat, "merged_red": [c["name"] for c in failed]})
@@ -355,7 +355,7 @@ def ship(a) -> int:
 
 def final(a) -> int:
     feat = feature(a.change)
-    for s in (("git", "checkout", feat), ("git", "pull", "--ff-only")):
+    for s in (("git", "checkout", feat), ("git", "pull", "--ff-only", "origin", feat)):
         r = run(*s)
         if r.returncode:
             return out({"ok": False, "errors": [r.stderr.strip()[-300:]]})

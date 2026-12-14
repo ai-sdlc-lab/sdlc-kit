@@ -20,11 +20,18 @@ def git(*args: str) -> None:
 
 def main() -> int:
     lock = read_lock()
-    if not (CHECKOUT / ".git").exists():
-        git("clone", "--quiet", "--no-checkout", REMOTE, str(CHECKOUT))
-    git("-C", str(CHECKOUT), "fetch", "--quiet", "origin", "main")
-    git("-C", str(CHECKOUT), "checkout", "--quiet", "--detach", lock)
-    git("-C", str(CHECKOUT), "clean", "-fdxq")  # drop caches so the clean check holds
+    if not problems(CHECKOUT, lock):
+        return 0  # already at the lock and clean: no git writes (the Claude sandbox blocks writes to this .git)
+    try:
+        if not (CHECKOUT / ".git").exists():
+            git("clone", "--quiet", "--no-checkout", REMOTE, str(CHECKOUT))
+        git("-C", str(CHECKOUT), "fetch", "--quiet", "origin", "main")
+        git("-C", str(CHECKOUT), "checkout", "--quiet", "--detach", lock)
+        git("-C", str(CHECKOUT), "clean", "-fdxq")  # drop caches so the clean check holds
+    except subprocess.CalledProcessError:
+        print("appsec checkout: git failed. Inside a Claude session this needs the owner: run "
+              "`.venv/bin/python3 -I -B scripts/appsec_checkout.py` in Terminal, then start again.", file=sys.stderr)
+        return 1
     errs = problems(CHECKOUT, lock)
     for e in errs:
         print(f"appsec checkout: {e}", file=sys.stderr)
