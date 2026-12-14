@@ -283,3 +283,14 @@ def test_hook_refuses_absolute_glob_outside_the_repo(project):
         r = subprocess.run([sys.executable, "-I", "-B", str(HOOK)], input=json.dumps(event), text=True, capture_output=True,
                            env={"CLAUDE_PROJECT_DIR": str(root), "PATH": "/usr/bin:/bin"}, check=False)
         assert r.returncode == want, pattern
+
+
+def test_hook_usage_pause_stops_runner_sessions_only(project, tmp_path):
+    """SPEC-A2: while the runner's pause flag exists, its sessions (and their subagents) get every tool call refused."""
+    root, flag = project("stage/0007-spec"), tmp_path / "pause"
+    env = {"SDLC_RUNNER_PAUSE": str(flag)}
+    assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md", env=env) == "allow"
+    flag.write_text("{}")
+    assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md", env=env) == "deny"
+    assert hook(root, tool="Bash", command="git status", agent=AUTHOR, env=env) == "deny"
+    assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md") == "allow"  # the owner's own sessions keep working

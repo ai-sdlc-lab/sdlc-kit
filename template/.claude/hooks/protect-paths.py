@@ -252,6 +252,9 @@ def main() -> None:
         print("Blocked (malformed): hook input", file=sys.stderr)
         sys.exit(2)
     root = root_dir(event)
+    pause = os.environ.get("SDLC_RUNNER_PAUSE")  # set by the SPEC-A2 runner on its sessions only; the agent can't change it
+    if pause and os.path.exists(pause):
+        deny(root, event, "usage_pause", "usage pause: end your turn now; the runner resumes this session after the usage window resets")
     if event.get("permission_mode") == "bypassPermissions":
         deny(root, event, "bypass_mode", "the stage loop never runs in bypass mode")
     if event.get("agent_type") and not event.get("agent_id"):
