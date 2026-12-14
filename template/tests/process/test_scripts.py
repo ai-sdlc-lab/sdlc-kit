@@ -177,6 +177,17 @@ def test_final_pr_body_lists_untracked_debt_and_open_questions(tmp_path):
     assert "SPEC-0007.md: Is failure logging wanted?" in top and "not a question" not in top and "None that block" not in top
 
 
+def test_final_pr_body_lists_fixed_not_rereviewed(tmp_path):
+    """SPEC-A3: low/medium fixes without a second review are listed for the owner."""
+    ch = tmp_path / "docs/specs/0007-x/reviews"
+    ch.mkdir(parents=True)
+    (ch / "SPEC-0007.unreviewed.json").write_text(json.dumps({"stage": "spec", "change": "0007", "fixed_not_rereviewed": [
+        {"reviewer": "security-architect", "id": "ARC-004", "severity": "medium", "sr_ref": "SR-004", "file": "x",
+         "line": 3, "summary": "headers missing"}]}))
+    top = final_pr_body.body(["docs/specs/0007-x/reviews/SPEC-0007.unreviewed.json"], root=tmp_path).split("## Owner review")[0]
+    assert "security-architect ARC-004 [medium] SR-004 x: headers missing" in top.split("not re-reviewed")[1].split("Old debt")[0]
+
+
 def test_junit_merge_refuses_entities_and_merges_suites(tmp_path):
     """Kit extraction: PR-controlled JUnit files are merged without DOCTYPE/entity parsing (Semgrep alert #12)."""
     import subprocess
