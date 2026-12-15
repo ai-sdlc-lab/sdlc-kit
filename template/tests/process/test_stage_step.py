@@ -163,6 +163,10 @@ def test_start_keeps_a_begun_stage_branch(tmp_path, monkeypatch, capsys):
     git("commit", "-qm", "work before the pause")
     (root / "b.py").write_text("partial = 1\n")  # uncommitted, too
     git("checkout", "-q", "main")
+    (root / "process.md").write_text("new process\n")  # main moved on (a process change) after the stage began
+    git("add", "process.md")
+    git("commit", "-qm", "process change on main")
+    git("push", "-q", "origin", "main")
     monkeypatch.setattr(stage_step, "ROOT", root)
     monkeypatch.setattr(stage_step, "TMP", root / ".stage-tmp")
     monkeypatch.setattr(stage_step, "py", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
@@ -170,4 +174,34 @@ def test_start_keeps_a_begun_stage_branch(tmp_path, monkeypatch, capsys):
     assert stage_step.main(["start", "--change", "0009", "--slug", "x", "--stage", "code"]) == 0
     assert git("rev-parse", "--abbrev-ref", "HEAD").strip() == "stage/0009-code"
     assert (root / "a.py").exists() and (root / "b.py").exists()
-    assert "work before the pause" in git("log", "--oneline", "-1")
+    assert "work before the pause" in git("log", "--oneline")
+    assert (root / "process.md").exists()  # the stage runs on the current main's process (SPEC-A6 4.5)
+    assert "process change on main" in git("log", "--oneline", "origin/feature/0009-x")
+
+
+def test_start_stops_on_a_merge_conflict(tmp_path, monkeypatch, capsys):
+    import subprocess
+
+    remote, root = tmp_path / "remote.git", tmp_path / "repo"
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout  # noqa: E731
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    git("config", "user.email", "t@example.org")
+    git("config", "user.name", "t")
+    (root / "docs/specs/0009-x").mkdir(parents=True)
+    (root / "f.txt").write_text("base\n")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    git("remote", "add", "origin", str(remote))
+    git("checkout", "-q", "-b", "feature/0009-x")
+    (root / "f.txt").write_text("feature\n")
+    git("commit", "-qam", "feature edit")
+    git("checkout", "-q", "main")
+    (root / "f.txt").write_text("main\n")
+    git("commit", "-qam", "main edit")
+    git("push", "-q", "origin", "main", "feature/0009-x")
+    monkeypatch.setattr(stage_step, "ROOT", root)
+    monkeypatch.setattr(stage_step, "py", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
+    assert stage_step.main(["start", "--change", "0009", "--slug", "x", "--stage", "plan"]) == 1
+    assert "merge" in json.loads(capsys.readouterr().out)["errors"][0]
+    assert git("status", "--porcelain") == ""  # merge aborted, nothing half-merged

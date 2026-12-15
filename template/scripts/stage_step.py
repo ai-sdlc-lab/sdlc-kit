@@ -80,7 +80,28 @@ def load_state(change: str, stage: str) -> dict:
 
 
 def start(a) -> int:
-    errs = []
+    feat, stage_branch = feature(a.change, a.slug), f"stage/{a.change}-{a.stage}"
+    if a.stage == "intent" and run("git", "rev-parse", "--verify", "--quiet", feat).returncode:
+        steps = [("git", "checkout", "main"), ("git", "pull", "--ff-only", "origin", "main"), ("git", "checkout", "-b", feat)]
+    else:
+        # Every stage runs on the current main's process (skill, hook, scripts, baseline lock), the same version as
+        # the lab-wide runner: the feature branch takes main in at each stage start (SPEC-A6 4.5).
+        steps = [("git", "checkout", feat), ("git", "pull", "--ff-only", "origin", feat),
+                 ("git", "fetch", "--quiet", "origin", "main"), ("git", "merge", "--no-edit", "origin/main")]
+    steps.append(("git", "push", "origin", feat))  # the stage PR needs it on GitHub; no -u: the sandbox blocks .git/config, so pulls name the branch
+    # A stage begun earlier (a fresh session after a usage pause, SPEC-A6 4.4) keeps its branch and commits and takes
+    # the feature branch in; only a new stage branches off the feature branch.
+    if run("git", "rev-parse", "--verify", "--quiet", stage_branch).returncode:
+        steps.append(("git", "checkout", "-b", stage_branch))
+    else:
+        steps += [("git", "checkout", stage_branch), ("git", "merge", "--no-edit", feat)]
+    for s in steps:
+        r = run(*s)
+        if r.returncode:
+            if s[1] == "merge":
+                run("git", "merge", "--abort")
+            return out({"ok": False, "errors": [f"{' '.join(s)}: {(r.stderr or r.stdout).strip()[-300:]}"]})
+    errs = []  # after the merge, so the checkout follows the lock this stage runs on
     for script, args in (("scripts/appsec_checkout.py", ()), ("scripts/preflight.py", ("--slug", a.slug, "--change", a.change))):
         r = py(script, *args)
         if r.returncode:
@@ -88,20 +109,6 @@ def start(a) -> int:
     if errs:
         return out({"ok": False, "errors": errs})
     py("scripts/stage_log.py", "stage.start", "success", f"change={a.change}", f"stage={a.stage}")
-    feat, stage_branch = feature(a.change, a.slug), f"stage/{a.change}-{a.stage}"
-    if a.stage == "intent" and run("git", "rev-parse", "--verify", "--quiet", feat).returncode:
-        steps = [("git", "checkout", "main"), ("git", "pull", "--ff-only", "origin", "main"), ("git", "checkout", "-b", feat)]
-    else:
-        steps = [("git", "checkout", feat), ("git", "pull", "--ff-only", "origin", feat)]
-    steps.append(("git", "push", "origin", feat))  # the stage PR needs it on GitHub; no -u: the sandbox blocks .git/config, so pulls name the branch
-    # A stage begun earlier (a fresh session after a usage pause, SPEC-A6 4.4) keeps its branch and commits;
-    # only a new stage branches off the feature branch.
-    has_stage = not run("git", "rev-parse", "--verify", "--quiet", stage_branch).returncode
-    steps.append(("git", "checkout", stage_branch) if has_stage else ("git", "checkout", "-b", stage_branch))
-    for s in steps:
-        r = run(*s)
-        if r.returncode:
-            return out({"ok": False, "errors": [f"{' '.join(s)}: {r.stderr.strip()[-300:]}"]})
     return out({"ok": True, "feature": feat, "branch": stage_branch, "requirements": requirements(a.change).relative_to(ROOT).as_posix()})
 
 
