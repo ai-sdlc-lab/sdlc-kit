@@ -12,7 +12,7 @@
 <!-- @@END:nodeploy@@ -->
 
 ## How features are built
-Once: `make venv` (local Python test environment). Start: a Claude Code session in this repo started with `claude --plugin-dir .appsec-baseline --permission-mode acceptEdits --settings .claude/sandbox-network.json` (routine commands are allowed in `.claude/settings.json`; the hook denies whatever needs the owner; see "Sandbox" below). The session runs on Sonnet (`model` in `.claude/settings.json`); the author subagent on Sonnet too, the reviewers on Sonnet or Haiku (their agent files). Then `/stage <idea>` or `/stage #<issue>`: one continuous run to the final PR (steps: `.claude/skills/stage/SKILL.md`). Run `.venv/bin/python3 -I -B scripts/appsec_checkout.py` first if `.appsec-baseline/` is missing (stage scripts always run with `.venv/bin/python3`).
+Once: `make venv` (local Python test environment). Start: a Claude Code session in this repo started with `claude --plugin-dir .appsec-baseline --permission-mode acceptEdits --settings .claude/sandbox-network.json` (routine commands are allowed in `.claude/settings.json`; the hook denies whatever needs the owner; see "Sandbox" below). The session runs on Sonnet (`model` in `.claude/settings.json`); the author subagent on Sonnet too, the reviewers on Sonnet or Haiku (their agent files). Then `/stage #<issue>`: runs the change's next stage and ends; a new session continues with the next one (SPEC-A4; steps: `.claude/skills/stage/SKILL.md`). Every change starts from an issue (`docs/issues.md`). Run `.venv/bin/python3 -I -B scripts/appsec_checkout.py` first if `.appsec-baseline/` is missing (stage scripts always run with `.venv/bin/python3`).
 Stages: intent → spec → plan → code → release. Never skip or combine stages. Full process (what each stage produces and how it is evaluated): `docs/pipeline.md` → "Agreed process".
 - Branches: one feature branch per change, `feature/<NNNN>-<slug>`, created from `main`. Agents work autonomously there: each stage is written on `stage/<NNNN>-<stage>`, goes by PR into the feature branch, and the session merges it once the stage's checks pass. **The only human gate is the merge to `main`**: one PR from the feature branch to `main` after implementation and validation, approved by the owner. Agents never merge into `main`.
 - Per change: folder `docs/specs/<NNNN>-<slug>/` (NNNN = next free 4-digit number). Every artifact file carries the change ID: `INT-<NNNN>.md` (intent), `SPEC-<NNNN>.md`, `TRACE-<NNNN>.md` (security traceability), `THREAT-<NNNN>.md` (threat model), `PLAN-<NNNN>.md`; the first heading starts with the same ID. Review reports in `docs/specs/<NNNN>-<slug>/reviews/`.
@@ -20,17 +20,19 @@ Stages: intent → spec → plan → code → release. Never skip or combine sta
 - One review per stage (SPEC-A3): every reviewer that applies runs once. The author fixes every finding; low and medium fixes are not re-reviewed (the final PR lists them as "fixed, not re-reviewed"); high and critical fixes get one re-check by the same reviewer, and one still open blocks only the merge to `main`. Exceptions in `security/exceptions.yml` (`approved_by: agent`) are no longer added by this path. The final PR lists open findings, new exceptions and the session's decisions (`decisions.md`) first: the owner decides at that merge. After the intent stage the session never asks the owner anything.
 - When code departs from the plan, update `PLAN-<NNNN>.md` in the same PR.
 - Specs state behaviour and numbers, not implementation.
+- Document economy (SPEC-A4): each template has a word limit (`max-words`, checked by `structure.py`) and a Handover line listing what the next stage needs; nothing else goes in. Reviewer findings must name a requirement or template section; "add detail" is not a finding. Agents read only what their stage needs (the hook enforces it), and the requirements only as selected by the intent's triggers.
 
 ## Sandbox (SPEC-A1, lab-admin `docs/autonomy/`)
 Every shell command the session runs is sandboxed by macOS (`sandbox` in `.claude/settings.json`): writes only inside
 this repo and the temp folder; no reads of `~/code` (other repos), `~/Desktop`, `~/.aws`, `~/.ssh`, `~/.kube`,
 `~/.docker`; no retries outside the sandbox; Claude Code refuses to start if the sandbox can't run.
 - **Websites** are allowed only from `.claude/sandbox-network.json` (GitHub, PyPI, npm), passed with `--settings`.
-  Claude Code ignores a website list in the repo's own `.claude/settings.json`, and the owner's
-  `~/.claude/settings.json` (`strictAllowlist`) refuses every other site without asking. That file also lets `gh`
+  Claude Code ignores a website list in the repo's own `.claude/settings.json`; `strictAllowlist` in the same file
+  refuses every other site without asking (also in runner sessions, which don't read the owner's user settings). That file also lets `gh`
   reach the macOS certificate service (`enableWeakerNetworkIsolation`; a theoretical leak path, accepted by the owner).
 - **Pushes** go over HTTPS: remote `https://github.com/ai-sdlc-lab/@@NAME@@.git`, login from `gh` (repo-local
-  `credential.https://github.com.helper = !gh auth git-credential`). The token stays in the macOS keychain.
+  `credential.https://github.com.helper` = an empty entry, then `!gh auth git-credential`; the empty entry stops
+  macOS's keychain helper from handing git an old cached token). The token stays in the macOS keychain.
   `failed to store: 100001` lines on push are harmless.
 
 When something breaks, it is almost always one of these:
@@ -45,6 +47,7 @@ When something breaks, it is almost always one of these:
 | `Operation not permitted` writing outside the repo | sandbox limit (by design) | do it yourself in Terminal, or with `!` in the session |
 | `make lock`: `--cache-dir ... is not writable` or `PermissionError` in `load_verify_locations` | the Makefile's pip lines (`PIP_CACHE_DIR`, `PIP_TOOLS_CACHE_DIR`, `PIP_CERT`, `PIP_USE_DEPRECATED=legacy-certs`) are missing, or a new pip dropped `legacy-certs` | restore the lines; if pip dropped the option, run `make lock` yourself in Terminal |
 | `appsec checkout: git failed` at `/stage` start | the security rules moved to a new version (lock changed); the sandbox blocks git writes in `.appsec-baseline/` | run `.venv/bin/python3 -I -B scripts/appsec_checkout.py` in Terminal, then start again |
+| `git push`: `refusing to allow an OAuth App to create or update workflow` although `gh auth status` shows `workflow` | git took an old token from the macOS keychain | `git config --unset-all credential.https://github.com.helper`, then add `''` and `'!gh auth git-credential'` again (in your Terminal) |
 | `docker` fails | the daemon is outside the sandbox | k8s checks run in CI only |
 
 `!` commands and hooks always run outside the sandbox. Commands in another project don't use this file.

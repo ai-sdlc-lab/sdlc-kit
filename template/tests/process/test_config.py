@@ -47,9 +47,9 @@ def test_settings_deny_reads_state_and_key_files():
 
 SPEC_TABLE = {
     "author": ("claude-sonnet-5-5", 60, {"Read", "Grep", "Glob", "Write", "Edit"}),
-    "intent-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob"}),
-    "spec-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob"}),
-    "architecture-conformance": ("claude-sonnet-5-5", 30, {"Read", "Grep", "Glob"}),
+    "intent-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob", "Write"}),
+    "spec-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob", "Write"}),
+    "architecture-conformance": ("claude-sonnet-5-5", 30, {"Read", "Grep", "Glob", "Write"}),
 }
 
 
@@ -172,3 +172,13 @@ def test_settings_allow_the_stage_skill_commands():
         assert rule in allow, rule
     for gone in ("Bash(python3 *)", "Bash(.venv/bin/python3 *)", "Bash(rm *)", "Bash(find *)", "Bash(cp *)", "Bash(mv *)", "Bash(echo *)"):
         assert gone not in allow, gone
+
+
+def test_lean_runs_templates_and_network():
+    """SPEC-A4: every stage template caps its length and names its handover; runs refuse other sites without user settings."""
+    for name, limit in (("INT", 400), ("SPEC", 1500), ("PLAN", 1500)):
+        text = (ROOT / ".claude/skills/stage/templates" / f"{name}.md").read_text()
+        assert f"<!-- max-words: {limit} -->" in text and "<!-- Handover:" in text, name
+    assert "## Triggers" in (ROOT / ".claude/skills/stage/templates/INT.md").read_text()
+    net = json.loads((ROOT / ".claude/sandbox-network.json").read_text())["sandbox"]["network"]
+    assert net["strictAllowlist"] is True

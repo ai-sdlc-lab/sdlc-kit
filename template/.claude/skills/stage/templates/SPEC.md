@@ -1,5 +1,8 @@
 # SPEC-<NNNN>: <title>
 
+<!-- max-words: 1500 -->
+<!-- Handover: the plan stage needs: every behaviour with its numbers, every interface, every limit, who may do what, the data, errors and logs, and for every applicable requirement how it is met and the named test that proves it. No background, no alternatives, no restating the intent (link it). Nothing else (SPEC-A4). -->
+
 <!-- Stage 2, derived from INT-<NNNN>.md. Behaviour and numbers, not implementation. Every limit is a number. -->
 
 ## <n>. Behaviour

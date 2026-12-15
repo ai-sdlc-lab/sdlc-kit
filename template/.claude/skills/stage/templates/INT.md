@@ -1,5 +1,8 @@
 # INT-<NNNN>: <title>
 
+<!-- max-words: 400 -->
+<!-- Handover: the spec stage needs: the problem and who it affects, what changes (functional, visual), the data, the trust assumptions, what is out of scope, numbered testable success criteria, and the triggers. Link the issue; don't restate it. Nothing else (SPEC-A4). -->
+
 <!-- Stage 1. The owner's idea in plain words: what and why, not how. Every section filled; unknown product facts are questions for the owner, never guesses. -->
 
 ## Problem
@@ -21,3 +24,6 @@
 
 ## Success criteria
 <!-- Numbered, each measurable or testable. -->
+
+## Triggers
+<!-- The trigger codes from the requirements' trigger table that are true for this change, comma-separated (e.g. INPUT, ENDPOINT, SECRET). They select the requirements every later stage reads. -->

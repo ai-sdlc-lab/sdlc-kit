@@ -171,7 +171,11 @@ def check_file(root: Path, event: dict, rel: str, subagent: bool) -> None:
     rel_cf = rel.casefold()
     if subagent:
         if event.get("agent_type") != "author":
-            deny(root, event, "subagent_read_only", f"{event.get('agent_type')} may not write {rel}")
+            name = str(event.get("agent_type", "")).split(":")[-1]
+            b = STAGE_BRANCH.match(branch(root))
+            if b and rel == f".stage-tmp/{b['stage']}-{name}.json":
+                return  # SPEC-A4: a reviewer writes its own result file, nothing else
+            deny(root, event, "subagent_read_only", f"{event.get('agent_type')} may write only .stage-tmp/<stage>-{name}.json, not {rel}")
         b = STAGE_BRANCH.match(branch(root))
         if not b:
             deny(root, event, "no_stage_branch", f"the author writes only on a stage/<NNNN>-<stage> branch ({rel})")
@@ -207,6 +211,25 @@ def claude_temp_dir(root: Path) -> str:
 
 def in_temp_dir(path: str, root: Path) -> bool:
     return os.path.realpath(path).startswith(claude_temp_dir(root))
+
+
+CODE_PATH = re.compile(r"^\{?(api|web|infra[a-z-]*|scripts|tests|k8s)(/|,|\}|$)")
+FULL_REQS = ".appsec-baseline/requirements/security-requirements.md"
+
+
+def check_scope(root: Path, event: dict, rel: str) -> None:
+    """SPEC-A4: subagents read only what their stage needs (table in SPEC-A4 4.3)."""
+    b = STAGE_BRANCH.match(branch(root))
+    if not b:
+        return
+    n, stage = b["n"], b["stage"]
+    if stage in ("intent", "spec") and CODE_PATH.match(rel):
+        deny(root, event, "read_scope", f"no code at the {stage} stage ({rel}): use docs/architecture.md")
+    if stage != "intent" and rel == FULL_REQS:
+        deny(root, event, "read_scope", f"read .stage-tmp/{n}-requirements.md (the selected requirements), not the full file")
+    m = re.match(r"^docs/specs/([0-9]{4})-", rel)
+    if m and m.group(1) != n:
+        deny(root, event, "read_scope", f"{rel} belongs to another change")
 
 
 def check_read(root: Path, event: dict, path: str, subagent: bool) -> None:
@@ -264,13 +287,19 @@ def main() -> None:
     if tool == "Bash":
         if subagent:
             deny(root, event, "subagent_no_shell", str(event.get("agent_type")))
-        check_bash(root, event, str(ti.get("command", "")))
+        cmd = str(ti.get("command", ""))
+        if os.environ.get("SDLC_RUNNER_PAUSE") and re.match(r"\s*(find|ls|cat|head|tail|grep|sleep|wc|tree)\b", cmd):
+            deny(root, event, "no_exploration", "runner sessions run only the stage scripts, make, git and gh (SPEC-A4)")
+        check_bash(root, event, cmd)
         return
     if tool in ("Read", "Grep", "Glob"):
         pattern = str(ti.get("pattern") or "") if tool == "Glob" else ""
         target = ti.get("file_path") or ti.get("path") or (re.split(r"[*?\[{]", pattern)[0] if pattern.startswith("/") else "")
         if target:
             check_read(root, event, str(target), subagent)
+        if subagent:
+            for s in filter(None, (str(target), pattern)):
+                check_scope(root, event, os.path.relpath(os.path.realpath(os.path.join(root, s)), root) if s == str(target) else s)
         return
     path = ti.get("file_path") or ti.get("notebook_path")
     if not isinstance(path, str) or not path:

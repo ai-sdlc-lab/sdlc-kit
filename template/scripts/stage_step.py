@@ -9,6 +9,7 @@ the change's feature branch, never into main.
   report --change NNNN --stage STAGE                        one report per reviewer (deferred -> GitHub issue)
   ship   --change NNNN --stage STAGE --title T              commit, push, PR into the feature branch, CI, merge
   final  --change NNNN --title T [--issue N]                final PR into main (never merged here); closes issue N on merge
+  next   --issue N                                         where the change for issue N stands: change, slug, next stage (SPEC-A4)
 
 Run as `.venv/bin/python3 -I -B scripts/stage_step.py ...`.
 """
@@ -98,7 +99,46 @@ def start(a) -> int:
         r = run(*s)
         if r.returncode:
             return out({"ok": False, "errors": [f"{' '.join(s)}: {r.stderr.strip()[-300:]}"]})
-    return out({"ok": True, "feature": feat, "branch": stage_branch})
+    return out({"ok": True, "feature": feat, "branch": stage_branch, "requirements": requirements(a.change).relative_to(ROOT).as_posix()})
+
+
+def requirements(change: str) -> Path:
+    """SPEC-A4: only the requirements whose triggers the intent names (all of them before the intent has triggers)."""
+    TMP.mkdir(exist_ok=True)
+    dest, reqs = TMP / f"{change}-requirements.md", APPSEC / "requirements" / "security-requirements.md"
+    ints = sorted((ROOT / "docs" / "specs").glob(f"{change}-*/INT-{change}.md"))
+    if ints:
+        py(str(APPSEC / "stage" / "select_reqs.py"), str(reqs), str(ints[0]), str(dest))
+    else:
+        dest.write_text(reqs.read_text())
+    return dest
+
+
+# --- next ----------------------------------------------------------------------------------------
+
+ORDER = ("intent", "spec", "plan", "code")
+
+
+def next_stage(a) -> int:
+    """From GitHub's branches: the change whose intent names issue #N, and the first stage without merged reports."""
+    run("git", "fetch", "--quiet", "origin")
+    heads = run("git", "branch", "-r", "--list", "origin/feature/[0-9][0-9][0-9][0-9]-*").stdout.split()
+    for ref in sorted(heads):
+        m = re.match(r"origin/feature/([0-9]{4})-([a-z0-9-]+)$", ref)
+        if not m:
+            continue
+        change, slug = m.groups()
+        intent = run("git", "show", f"{ref}:docs/specs/{change}-{slug}/INT-{change}.md").stdout
+        if not re.search(rf"#{a.issue}\b", intent):
+            continue
+        files = run("git", "ls-tree", "-r", "--name-only", ref, f"docs/specs/{change}-{slug}/reviews/").stdout
+        done = [s for s in ORDER if re.search(rf"/{STAGE_PREFIX[s]}-{change}\.[a-z-]+\.json$", files, re.M)]
+        nxt = next((s for s in ORDER if s not in done), None)
+        if nxt is None:
+            pr = run("gh", "pr", "list", "--base", "main", "--head", f"feature/{change}-{slug}", "--json", "number", "-q", ".[0].number")
+            nxt = "done" if pr.stdout.strip() else "final"
+        return out({"ok": True, "change": change, "slug": slug, "next": nxt})
+    return out({"ok": True, "change": None, "slug": None, "next": "intent"})
 
 
 # --- review --------------------------------------------------------------------------------------
@@ -400,6 +440,7 @@ def final(a) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("next").add_argument("--issue", type=int, required=True)
     for name in ("start", "review", "report", "ship", "final"):
         s = sub.add_parser(name)
         s.add_argument("--change", required=True)
@@ -412,6 +453,8 @@ def main(argv=None) -> int:
         sub.choices[name].add_argument("--title", required=True)
     sub.choices["final"].add_argument("--issue", type=int, help="GitHub issue the change was started from")
     a = p.parse_args(argv)
+    if a.cmd == "next":
+        return next_stage(a)
     if not CHANGE.match(a.change) or (getattr(a, "slug", None) and not SLUG.match(a.slug)):
         return out({"ok": False, "errors": ["bad change number or slug"]})
     return {"start": start, "review": review, "report": report, "ship": ship, "final": final}[a.cmd](a)

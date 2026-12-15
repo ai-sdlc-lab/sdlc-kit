@@ -294,3 +294,35 @@ def test_hook_usage_pause_stops_runner_sessions_only(project, tmp_path):
     assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md", env=env) == "deny"
     assert hook(root, tool="Bash", command="git status", agent=AUTHOR, env=env) == "deny"
     assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md") == "allow"  # the owner's own sessions keep working
+
+
+def test_hook_reviewer_writes_only_its_result_file(project):
+    """SPEC-A4: reviewers write their own result file; nothing else."""
+    root = project("stage/0007-spec")
+    assert hook(root, path=".stage-tmp/spec-security-architect.json", agent="appsec-review:security-architect") == "allow"
+    assert hook(root, path=".stage-tmp/spec-spec-completeness.json", agent="spec-completeness") == "allow"
+    for p in (".stage-tmp/spec-author.json", ".stage-tmp/plan-security-architect.json", "docs/specs/0007-demo/SPEC-0007.md"):
+        assert hook(root, path=p, agent="appsec-review:security-architect") == "deny", p
+
+
+def test_hook_read_scope_per_stage(project):
+    """SPEC-A4 4.3: no code at intent/spec; selected requirements after intent; no other change's documents."""
+    spec = project("stage/0007-spec")
+    assert hook(spec, tool="Read", path="api/app/main.py", agent=AUTHOR) == "deny"
+    assert hook(spec, tool="Glob", path=None, agent=AUTHOR, extra={"tool_input": {"pattern": "{api,web}/**/*.py"}}) == "deny"
+    assert hook(spec, tool="Read", path="docs/architecture.md", agent=AUTHOR) == "allow"
+    assert hook(spec, tool="Read", path=".appsec-baseline/requirements/security-requirements.md", agent=REVIEWER) == "deny"
+    assert hook(spec, tool="Read", path="docs/specs/0003-old/SPEC-0003.md", agent=REVIEWER) == "deny"
+    assert hook(spec, tool="Read", path="api/app/main.py") == "allow"  # the owner's own session is not limited
+
+
+def test_hook_read_scope_plan_stage_reads_code(project):
+    assert hook(project("stage/0007-plan"), tool="Read", path="api/app/main.py", agent=AUTHOR) == "allow"
+
+
+def test_hook_runner_sessions_dont_explore(project, tmp_path):
+    root, env = project("stage/0007-spec"), {"SDLC_RUNNER_PAUSE": str(tmp_path / "no-flag")}
+    for c in ("find . -name x", "ls docs", "cat stages.yml", "sleep 1"):
+        assert hook(root, tool="Bash", command=c, env=env) == "deny", c
+    assert hook(root, tool="Bash", command="git status --short", env=env) == "allow"
+    assert hook(root, tool="Bash", command="ls docs") == "allow"  # interactive sessions keep their allow list
