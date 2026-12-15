@@ -114,6 +114,50 @@ def requirements(change: str) -> Path:
     return dest
 
 
+# --- step (SPEC-A6) ------------------------------------------------------------------------------
+
+USES = re.compile(r"^\|\s*#\s*\|\s*Files\s*\|.*\bUses\b", re.MULTILINE)
+
+
+def plan_text(change: str) -> str:
+    """The reviewed plan on the feature branch (the hook reads the same), never the working tree."""
+    rel = f"docs/specs/{folder(change).name}/PLAN-{change}.md"
+    return run("git", "show", f"{feature(change)}:{rel}").stdout
+
+
+def step(a) -> int:
+    """No --n: the plan's steps and whether it is written for one author per step (a Uses column).
+    --n <ID>: write .stage-tmp/<NNNN>-step.json (the hook limits the author to that step's files) and print it.
+    --clear: remove it (the review's fix author gets the whole plan's files again)."""
+    dest = TMP / f"{a.change}-step.json"
+    if a.clear:
+        dest.unlink(missing_ok=True)
+        return out({"ok": True})
+    from plan import steps  # noqa: PLC0415
+
+    text = plan_text(a.change)
+    m = re.search(r"^repo:\s*([A-Za-z0-9._-]+)", (ROOT / "stages.yml").read_text(), re.MULTILINE)
+    rows = steps(text, m.group(1)) if m else []
+    if not a.n:
+        return out({"ok": bool(rows), "per_step": bool(USES.search(text)), "steps": [r["id"] for r in rows]})
+    row = next((r for r in rows if r["id"] == a.n), None)
+    if not row:
+        return out({"ok": False, "errors": [f"no step {a.n} in PLAN-{a.change}.md"]})
+    line = next(ln for ln in text.splitlines() if re.match(rf"^\|\s*{re.escape(a.n)}\s*\|", ln))
+    ids = sorted(row["implements"])
+    notes = [
+        ln.strip()
+        for kind in ("TRACE", "THREAT")
+        for f in folder(a.change).glob(f"{kind}-{a.change}.md")
+        for ln in f.read_text().splitlines()
+        if ids and any(re.search(rf"\b{i}\b", ln) for i in ids)
+    ]
+    TMP.mkdir(exist_ok=True)
+    result = {"ok": True, "id": a.n, "row": line, "files": row["files"], "tests": sorted(row["tests"]), "trace_threat": notes}
+    dest.write_text(json.dumps(result, indent=1))
+    return out(result | {"step_file": dest.relative_to(ROOT).as_posix()})
+
+
 # --- next ----------------------------------------------------------------------------------------
 
 ORDER = ("intent", "spec", "plan", "code")
@@ -452,12 +496,16 @@ def main(argv=None) -> int:
     for name in ("ship", "final"):
         sub.choices[name].add_argument("--title", required=True)
     sub.choices["final"].add_argument("--issue", type=int, help="GitHub issue the change was started from")
+    st = sub.add_parser("step")
+    st.add_argument("--change", required=True)
+    st.add_argument("--n", help="step ID from the plan's table, e.g. P-03")
+    st.add_argument("--clear", action="store_true")
     a = p.parse_args(argv)
     if a.cmd == "next":
         return next_stage(a)
     if not CHANGE.match(a.change) or (getattr(a, "slug", None) and not SLUG.match(a.slug)):
         return out({"ok": False, "errors": ["bad change number or slug"]})
-    return {"start": start, "review": review, "report": report, "ship": ship, "final": final}[a.cmd](a)
+    return {"start": start, "review": review, "report": report, "ship": ship, "final": final, "step": step}[a.cmd](a)
 
 
 if __name__ == "__main__":

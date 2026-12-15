@@ -191,6 +191,9 @@ def check_file(root: Path, event: dict, rel: str, subagent: bool) -> None:
             return  # the plan is updated in the same PR when the work departs from it
         if not any(glob_match(rel, f) for f in plan_files(root, n)):
             deny(root, event, "author_scope", f"{rel} is not listed in this repo's section of PLAN-{n}.md")
+        step = step_scope(root, n)
+        if step is not None and not any(glob_match(rel, f) for f in step["files"]):
+            deny(root, event, "step_scope", f"{rel} is not a file of step {step.get('id')}; write only {', '.join(step['files'])}")
         return
     if m and m["kind"].upper() in ("TRACE", "THREAT"):
         deny(root, event, "trace_threat", f"{rel} is written only by stage/write_artifact.py")
@@ -201,6 +204,19 @@ def check_file(root: Path, event: dict, rel: str, subagent: bool) -> None:
         return
     if any(fnmatch.fnmatch(rel_cf, p) for p in ASK_PATHS):
         ask(root, event, "protected_path", rel)
+
+
+def step_scope(root: Path, n: str) -> dict | None:
+    """SPEC-A6: while .stage-tmp/<NNNN>-step.json exists (written by stage_step.py step), the code author works on that
+    one plan step. It narrows the plan's files, never widens them (check_file checks the plan first)."""
+    f = root / ".stage-tmp" / f"{n}-step.json"
+    if not f.is_file():
+        return None
+    try:
+        d = json.loads(f.read_text())
+        return d if isinstance(d.get("files"), list) else {"id": "?", "files": []}
+    except (ValueError, AttributeError):
+        return {"id": "?", "files": []}  # unreadable: nothing is writable (fail closed)
 
 
 def claude_temp_dir(root: Path) -> str:
@@ -230,6 +246,8 @@ def check_scope(root: Path, event: dict, rel: str) -> None:
     m = re.match(r"^docs/specs/([0-9]{4})-", rel)
     if m and m.group(1) != n:
         deny(root, event, "read_scope", f"{rel} belongs to another change")
+    if stage == "code" and m and re.search(rf"/(INT|SPEC|PLAN|TRACE|THREAT)-{n}\.md$", rel) and step_scope(root, n) is not None:
+        deny(root, event, "read_scope", f"a step author reads .stage-tmp/{n}-step.json (its row and TRACE/THREAT lines), not {rel}")
 
 
 def check_read(root: Path, event: dict, path: str, subagent: bool) -> None:
