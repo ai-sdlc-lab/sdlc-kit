@@ -34,7 +34,7 @@ you ask: `aws login --profile sdlc-lab-admin`; "OK" after seeing the Terraform p
 
 ## 3. The repository
 1. `.venv/bin/python3 -I -B new-project/new_project.py render .stage-tmp/<name>.yml ~/code/sdlc-lab/<name>`.
-2. In `~/code/sdlc-lab/<name>`: `git init -b main`, remote `https://github.com/ai-sdlc-lab/<name>.git`, and `git config credential.https://github.com.helper '!gh auth git-credential'` (the Claude sandbox blocks SSH keys and the keychain; `gh` supplies the login).
+2. In `~/code/sdlc-lab/<name>`: `git init -b main`, remote `https://github.com/ai-sdlc-lab/<name>.git`, and `git config --add credential.https://github.com.helper ''` then `git config --add credential.https://github.com.helper '!gh auth git-credential'` (the empty entry turns off macOS's keychain helper, which would otherwise hand git an old cached token; the Claude sandbox blocks SSH keys; `gh` supplies the login).
    First commit on `main`: `README.md` and `security/` only (CI reads the scanner configs and their exceptions
    from the base branch, never from a PR, so they must be on `main` before the setup PR). The rulesets already guard the default branch, even before it
    exists, so create `main` through a temporary branch (the first branch pushed to an empty repo becomes the

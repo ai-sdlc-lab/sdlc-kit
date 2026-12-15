@@ -31,7 +31,8 @@ this repo and the temp folder; no reads of `~/code` (other repos), `~/Desktop`, 
   refuses every other site without asking (also in runner sessions, which don't read the owner's user settings). That file also lets `gh`
   reach the macOS certificate service (`enableWeakerNetworkIsolation`; a theoretical leak path, accepted by the owner).
 - **Pushes** go over HTTPS: remote `https://github.com/ai-sdlc-lab/@@NAME@@.git`, login from `gh` (repo-local
-  `credential.https://github.com.helper = !gh auth git-credential`). The token stays in the macOS keychain.
+  `credential.https://github.com.helper` = an empty entry, then `!gh auth git-credential`; the empty entry stops
+  macOS's keychain helper from handing git an old cached token). The token stays in the macOS keychain.
   `failed to store: 100001` lines on push are harmless.
 
 When something breaks, it is almost always one of these:
@@ -46,6 +47,7 @@ When something breaks, it is almost always one of these:
 | `Operation not permitted` writing outside the repo | sandbox limit (by design) | do it yourself in Terminal, or with `!` in the session |
 | `make lock`: `--cache-dir ... is not writable` or `PermissionError` in `load_verify_locations` | the Makefile's pip lines (`PIP_CACHE_DIR`, `PIP_TOOLS_CACHE_DIR`, `PIP_CERT`, `PIP_USE_DEPRECATED=legacy-certs`) are missing, or a new pip dropped `legacy-certs` | restore the lines; if pip dropped the option, run `make lock` yourself in Terminal |
 | `appsec checkout: git failed` at `/stage` start | the security rules moved to a new version (lock changed); the sandbox blocks git writes in `.appsec-baseline/` | run `.venv/bin/python3 -I -B scripts/appsec_checkout.py` in Terminal, then start again |
+| `git push`: `refusing to allow an OAuth App to create or update workflow` although `gh auth status` shows `workflow` | git took an old token from the macOS keychain | `git config --unset-all credential.https://github.com.helper`, then add `''` and `'!gh auth git-credential'` again (in your Terminal) |
 | `docker` fails | the daemon is outside the sandbox | k8s checks run in CI only |
 
 `!` commands and hooks always run outside the sandbox. Commands in another project don't use this file.
