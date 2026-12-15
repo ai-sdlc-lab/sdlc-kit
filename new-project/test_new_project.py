@@ -94,6 +94,8 @@ def test_render_fills_every_placeholder(tmp_path):
     assert start in (dest / "README.md").read_text() and start in (dest / "docs/pipeline.md").read_text()
     assert "https://github.com/ai-sdlc-lab/notes-app.git" in (dest / "CLAUDE.md").read_text()
     assert "ifeq ($(shell uname),Darwin)" in (dest / "Makefile").read_text()
+    issues = (dest / "docs/issues.md").read_text()  # SPEC-A2: how to write issues; runner off until added
+    assert "# How to write issues for notes-app" in issues and "make runner-add REPO=ai-sdlc-lab/notes-app" in issues
     for f in dest.rglob("*"):
         if f.is_file():
             assert "@@" not in f.read_text(errors="ignore"), f
