@@ -1,6 +1,6 @@
 # @@NAME@@
 
-@@DESCRIPTION@@ (FastAPI + Vite/TypeScript). Created from sdlc-kit @@KIT@@ (`project.yml`). Architecture: `docs/architecture.md`. Pipeline: `docs/pipeline.md`. Review passes: `REVIEW.md`.
+@@DESCRIPTION@@ (FastAPI + Vite/TypeScript). Created from sdlc-kit @@KIT@@ (`project.yml`). Architecture: `docs/architecture.md`. Pipeline: `docs/pipeline.md`. Review passes: `REVIEW.md`. How to write issues: `docs/issues.md`.
 
 ## Commands
 - `make test` · `make lint`
