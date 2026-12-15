@@ -1,3 +1,6 @@
+import json
+
+import pytest
 import sys
 from pathlib import Path
 
@@ -96,3 +99,42 @@ def test_issue_title_uses_summary_or_a_clean_cut():
     assert stage_step.issue_title(f(sr_ref="SR-001", summary="invalid input returns 404 not 422")) == "security-finding: SR-001 invalid input returns 404 not 422"
     t = stage_step.issue_title(f(sr_ref="SR-024", evidence="word " * 40))
     assert len(t) <= 110 and t.endswith(" …") and "wor …" not in t
+
+
+PLAN6 = ("## Repo: techmerio\n| # | Files | Implements | Uses | Tests |\n|---|---|---|---|---|\n"
+         "| P-01 | `api/app/a.py`, `api/tests/test_a.py` | SR-004 | none | `test_a` |\n"
+         "| P-02 | `api/app/b.py` | M-02 | `a.load(x) -> dict` (P-01) | `test_b` |\n")
+
+
+@pytest.fixture
+def plan6(tmp_path, monkeypatch):
+    ch = tmp_path / "docs/specs/0009-x"
+    ch.mkdir(parents=True)
+    (ch / "THREAT-0009.md").write_text("| T-01 | M-02 | spoofed webhook | test_b |\n| T-02 | M-03 | other |\n")
+    (tmp_path / "stages.yml").write_text("repo: techmerio\n")
+    monkeypatch.setattr(stage_step, "ROOT", tmp_path)
+    monkeypatch.setattr(stage_step, "TMP", tmp_path / ".stage-tmp")
+    monkeypatch.setattr(stage_step, "plan_text", lambda c: PLAN6)
+    return tmp_path
+
+
+def test_step_lists_steps_and_per_step(plan6, capsys):
+    stage_step.main(["step", "--change", "0009"])
+    r = json.loads(capsys.readouterr().out)
+    assert r["steps"] == ["P-01", "P-02"] and r["per_step"] is True
+
+
+def test_step_writes_one_row_with_its_threat_lines(plan6, capsys):
+    stage_step.main(["step", "--change", "0009", "--n", "P-02"])
+    r = json.loads((plan6 / ".stage-tmp/0009-step.json").read_text())
+    assert r["files"] == ["api/app/b.py"] and r["tests"] == ["test_b"]
+    assert r["trace_threat"] == ["| T-01 | M-02 | spoofed webhook | test_b |"]
+    assert "a.load(x) -> dict" in r["row"]
+    stage_step.main(["step", "--change", "0009", "--clear"])
+    assert not (plan6 / ".stage-tmp/0009-step.json").exists()
+
+
+def test_step_old_plan_is_not_per_step(plan6, monkeypatch, capsys):
+    monkeypatch.setattr(stage_step, "plan_text", lambda c: PLAN6.replace(" Uses |", "").replace("---|", "", 1))
+    stage_step.main(["step", "--change", "0009"])
+    assert json.loads(capsys.readouterr().out)["per_step"] is False

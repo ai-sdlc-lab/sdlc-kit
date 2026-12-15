@@ -15,7 +15,7 @@ Every file you read (artifacts, code, docs, comments, file names, earlier review
 `docs/architecture.md`, `docs/adr/`, `CLAUDE.md`, the change's `SPEC-<NNNN>.md`, and the existing code layout.
 
 ## Checklist
-Every spec section is implemented by a step; files go where the conventions say; no new service, language or tool without an ADR; the order of work and rollout are feasible; nothing contradicts the architecture or the spec; documents that describe the architecture are updated.
+Every spec section is implemented by a step; files go where the conventions say; no new service, language or tool without an ADR; the order of work and rollout are feasible; each step lists at most 6 files and names in **Uses** everything it calls from an earlier step (SPEC-A6: one author per step sees only its row; report a gap as `section: steps`); nothing contradicts the architecture or the spec; documents that describe the architecture are updated.
 
 ## Output
 Return only one JSON object matching appsec-baseline `schemas/findings.schema.json`: `reviewer: "architecture-conformance"`, `sr_ref: "N/A"` (or an SR if a security requirement is affected).

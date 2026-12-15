@@ -326,3 +326,27 @@ def test_hook_runner_sessions_dont_explore(project, tmp_path):
         assert hook(root, tool="Bash", command=c, env=env) == "deny", c
     assert hook(root, tool="Bash", command="git status --short", env=env) == "allow"
     assert hook(root, tool="Bash", command="ls docs") == "allow"  # interactive sessions keep their allow list
+
+
+def test_hook_step_scope_narrows_author_writes(project):
+    """SPEC-A6 4.2: with a step file, the author writes only that step's files; it never widens the plan."""
+    root = project("stage/0007-code")
+    (root / ".stage-tmp").mkdir()
+    (root / ".stage-tmp/0007-step.json").write_text(json.dumps({"id": "D-01", "files": ["api/app/a.py", "Makefile"]}))
+    assert hook(root, path="api/app/a.py", agent=AUTHOR) == "allow"
+    assert hook(root, path="api/app/b.py", agent=AUTHOR) == "deny"  # in the plan, not in this step
+    assert hook(root, path="api/tests/test_a.py", agent=AUTHOR) == "deny"  # another step's tests
+    assert hook(root, path="Makefile", agent=AUTHOR) == "deny"  # in the step file, not in the reviewed plan
+    (root / ".stage-tmp/0007-step.json").write_text("not json")
+    assert hook(root, path="api/app/a.py", agent=AUTHOR) == "deny"  # unreadable: fail closed
+
+
+def test_hook_step_author_reads_its_step_not_the_documents(project):
+    root = project("stage/0007-code")
+    assert hook(root, tool="Read", path="docs/specs/0007-demo/SPEC-0007.md", agent=AUTHOR) == "allow"  # no step: as before
+    (root / ".stage-tmp").mkdir()
+    (root / ".stage-tmp/0007-step.json").write_text(json.dumps({"id": "D-01", "files": ["api/app/a.py"]}))
+    for p in ("SPEC-0007.md", "PLAN-0007.md", "TRACE-0007.md"):
+        assert hook(root, tool="Read", path=f"docs/specs/0007-demo/{p}", agent=AUTHOR) == "deny", p
+    assert hook(root, tool="Read", path=".stage-tmp/0007-step.json", agent=AUTHOR) == "allow"
+    assert hook(root, tool="Read", path="docs/specs/0007-demo/SPEC-0007.md") == "allow"  # main session unchanged
