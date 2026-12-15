@@ -94,7 +94,10 @@ def start(a) -> int:
     else:
         steps = [("git", "checkout", feat), ("git", "pull", "--ff-only", "origin", feat)]
     steps.append(("git", "push", "origin", feat))  # the stage PR needs it on GitHub; no -u: the sandbox blocks .git/config, so pulls name the branch
-    steps.append(("git", "checkout", "-B", stage_branch))
+    # A stage begun earlier (a fresh session after a usage pause, SPEC-A6 4.4) keeps its branch and commits;
+    # only a new stage branches off the feature branch.
+    has_stage = not run("git", "rev-parse", "--verify", "--quiet", stage_branch).returncode
+    steps.append(("git", "checkout", stage_branch) if has_stage else ("git", "checkout", "-b", stage_branch))
     for s in steps:
         r = run(*s)
         if r.returncode:
