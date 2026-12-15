@@ -52,7 +52,7 @@ def project(tmp_path):
     return make
 
 
-def hook(root: Path, tool="Write", path=None, command=None, agent=None, extra=None):
+def hook(root: Path, tool="Write", path=None, command=None, agent=None, extra=None, env=None):
     ti = {"command": command} if tool == "Bash" else {"file_path": path}
     event = {"tool_name": tool, "tool_input": ti, "cwd": str(root), "session_id": "s1", "permission_mode": "default"}
     if agent:
@@ -63,7 +63,7 @@ def hook(root: Path, tool="Write", path=None, command=None, agent=None, extra=No
         input=json.dumps(event),
         text=True,
         capture_output=True,
-        env={"CLAUDE_PROJECT_DIR": str(root), "PATH": "/usr/bin:/bin:/opt/homebrew/bin"},
+        env={"CLAUDE_PROJECT_DIR": str(root), "PATH": "/usr/bin:/bin:/opt/homebrew/bin"} | (env or {}),
         check=False,
     )
     if r.returncode == 2:
