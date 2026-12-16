@@ -54,6 +54,7 @@ jobs:
     env:
       KIND_VERSION: v0.33.0
       KIND_SHA256: aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d
+      KIND_NODE_IMAGE: mirror.gcr.io/kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5  # kind v0.33.0's default node image, from Google's Docker Hub mirror (Docker Hub blocks shared runner IPs)
       KUBECTL_VERSION: v1.37.1
       KUBECTL_SHA256: 65691ff77eb6fa44c908b77a1082c9f092c3b9733b5cefabec0d1104890e21a8
       ZAP_IMAGE: ghcr.io/zaproxy/zaproxy@sha256:5ccfff9a411743ab2615136a2edd7416bec9ce41572fa94e935df38c14adb2b6
@@ -82,7 +83,7 @@ jobs:
           # Same web build as the Lambda zip, laid over the image; only the unzipped web/ is the build context.
           unzip -q build/lambda.zip 'web/*' -d "$RUNNER_TEMP/rel"
           printf 'FROM @@NAME@@:ci\nCOPY . /srv/web\n' | docker build -t @@NAME@@:ci -f - "$RUNNER_TEMP/rel/web"
-          kind create cluster --wait 120s
+          kind create cluster --image "$KIND_NODE_IMAGE" --wait 120s
           kind load docker-image @@NAME@@:ci
           kubectl apply -f k8s/
           kubectl rollout status deploy/@@NAME@@ --timeout=120s
