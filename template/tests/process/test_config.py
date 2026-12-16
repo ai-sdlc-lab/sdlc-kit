@@ -86,7 +86,7 @@ def test_stage_gate_fails_on_skipped_need():
     job = wf("security.yml")["jobs"]["stage-gate"]
     assert job["if"] == "always()" and set(job["needs"]) == {"tests", "verify"}
     assert job["permissions"] == {} and job["timeout-minutes"] <= 30
-    assert '[ "$r" = success ] || exit 1' in job["steps"][0]["run"]
+    assert '[ "$r" = success ] || { echo "::error::' in job["steps"][0]["run"]
 
 
 def test_verify_job_permissions_minimal():
