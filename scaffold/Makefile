@@ -2,6 +2,7 @@
 # Local AWS commands: export AWS_PROFILE=sdlc-lab-admin (aws login). CI injects role credentials.
 # @@END:deploy@@
 PY ?= $(if $(wildcard .venv/bin/python),$(CURDIR)/.venv/bin/python,python3.14)  # make venv once
+RUFF ?= $(if $(wildcard .venv/bin/ruff),$(CURDIR)/.venv/bin/ruff,ruff)  # sessions have no ruff on PATH (lab-admin #49)
 # macOS only (the Claude sandbox; CI on Linux is unchanged): pip caches in the temp folder, since the
 # sandbox can't write to ~/Library/Caches; trusted CAs from macOS, since the sandbox inherits the
 # Read(**/*.pem) deny, which hides pip's own bundle in .venv.
@@ -64,13 +65,13 @@ ci-test:
 
 # Formatting the SDLC workflow runs at the code stage (it doesn't run lint: CI does, tflint isn't local).
 fmt:
-	cd api && ruff format . && ruff check --fix .
+	cd api && $(RUFF) format . && $(RUFF) check --fix .
 # @@IF:deploy@@
 	terraform fmt -recursive infra
 # @@END:deploy@@
 
 lint:
-	cd api && ruff check . && ruff format --check .
+	cd api && $(RUFF) check . && $(RUFF) format --check .
 	cd web && npm run typecheck
 # @@IF:deploy@@
 	terraform fmt -check -recursive infra

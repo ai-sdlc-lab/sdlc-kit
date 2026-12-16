@@ -50,7 +50,7 @@ Read `stages.yml` for the stage's template, author and reviewers. Which reviewer
    - **After the author's fix:** run step 2 (structure) again, and at the code stage `make fmt` and `make test`. Then, only if a high or critical finding was fixed, re-run that reviewer (round 2) and `review --round 2` with its output alone. Then go to step 2.1 (`report`).
 6. Spec stage: write `TRACE-<NNNN>.md` and `THREAT-<NNNN>.md` only with `.venv/bin/python3 -I -B .appsec-baseline/stage/write_artifact.py <output.json> . <path>`.
 7. Plan stage: `.venv/bin/python3 -I -B .appsec-baseline/stage/crosscheck.py TRACE THREAT PLAN` must pass.
-8. Code stage: `make fmt`, then `make test`. Never run `make lint` or tools directly (`ruff`, `npm`, `terraform`, `tflint`): CI lints, and its failures come back through `ship` as findings, then `.venv/bin/python3 -I -B .appsec-baseline/stage/plan_drift.py ...`.
+8. Code stage: `make fmt`, then `make test`. Never run `make lint` or tools directly (`ruff`, `npm`, `terraform`, `tflint`): CI lints, and its failures come back through `ship` as findings (`why`: each red check's reasons from GitHub's API; never ask the owner for logs), then `.venv/bin/python3 -I -B .appsec-baseline/stage/plan_drift.py ...`.
    If the code stage changes `PLAN-<NNNN>.md`, the plan reports no longer match it: run the plan stage's reviewers again on the new PLAN (gate as above) and commit their updated `PLAN-<NNNN>.*.json` reports in the same stage PR.
 9. **After the review (and the re-check, if any), don't stop:**
    - **low or medium:** fixed by the author, not re-reviewed; `report` lists them, the final PR shows them. No exception.
