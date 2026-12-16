@@ -6,7 +6,8 @@ Fails closed: any error or malformed input blocks (exit 2). Decisions:
 - Subagents (`agent_id` present): default deny. Only the `author` may write, and only the current stage's
   artifact (stage/<NNNN>-<stage> branch) or, at the code stage, files listed in this repo's PLAN section.
   A payload with `agent_type` but no `agent_id` is denied.
-- Main session: TRACE-/THREAT- files only via stage/write_artifact.py; `.github/` only on a code-stage branch;
+- Main session: in runner sessions (SDLC_RUNNER_PAUSE set) it writes only decisions.md, `.stage-tmp/` and, at the
+  code stage, `.github/`; documents, code and tests are the authors' (lab-admin #47). TRACE-/THREAT- files only via stage/write_artifact.py; `.github/` only on a code-stage branch;
   `.claude/`, CLAUDE.md, REVIEW.md, stages.yml, appsec-baseline.lock, `.appsec-baseline/` ask the owner;
   Bash: apply/destroy/seed denied, merges and pushes that may reach main ask, writes to protected paths ask.
 - Paths are compared case-insensitively (macOS file systems are).
@@ -197,6 +198,9 @@ def check_file(root: Path, event: dict, rel: str, subagent: bool) -> None:
         return
     if m and m["kind"].upper() in ("TRACE", "THREAT"):
         deny(root, event, "trace_threat", f"{rel} is written only by stage/write_artifact.py")
+    if os.environ.get("SDLC_RUNNER_PAUSE") and not (RUNNER_MAIN_WRITES.match(rel) or rel_cf.startswith(".github/")):
+        deny(root, event, "main_session_no_edit", f"{rel}: hand it to an author (finding IDs or failing test names); "
+             "in runner sessions the main session writes only decisions.md and .stage-tmp/ (lab-admin #47)")
     if rel_cf.startswith(".github/"):
         b = STAGE_BRANCH.match(branch(root))
         if not (b and b["stage"] == "code"):
@@ -230,6 +234,7 @@ def in_temp_dir(path: str, root: Path) -> bool:
 
 
 CODE_PATH = re.compile(r"^\{?(api|web|infra[a-z-]*|scripts|tests|k8s)(/|,|\}|$)")
+RUNNER_MAIN_WRITES = re.compile(r"^(\.stage-tmp/.+|docs/specs/[0-9]{4}-[a-z0-9-]+/decisions\.md)$")
 FULL_REQS = ".appsec-baseline/requirements/security-requirements.md"
 
 

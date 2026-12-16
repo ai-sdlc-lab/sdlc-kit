@@ -290,9 +290,9 @@ def test_hook_usage_pause_stops_runner_sessions_only(project, tmp_path):
     """SPEC-A2: while the runner's pause flag exists, its sessions (and their subagents) get every tool call refused."""
     root, flag = project("stage/0007-spec"), tmp_path / "pause"
     env = {"SDLC_RUNNER_PAUSE": str(flag)}
-    assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md", env=env) == "allow"
+    assert hook(root, path="docs/specs/0007-demo/decisions.md", env=env) == "allow"
     flag.write_text("{}")
-    assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md", env=env) == "deny"
+    assert hook(root, path="docs/specs/0007-demo/decisions.md", env=env) == "deny"
     assert hook(root, tool="Bash", command="git status", agent=AUTHOR, env=env) == "deny"
     assert hook(root, path="docs/specs/0007-demo/SPEC-0007.md") == "allow"  # the owner's own sessions keep working
 
@@ -328,6 +328,16 @@ def test_hook_runner_sessions_dont_explore(project, tmp_path):
     assert hook(root, tool="Bash", command="git status --short", env=env) == "allow"
     assert hook(root, tool="Bash", command="ls docs") == "allow"  # interactive sessions keep their allow list
 
+
+def test_hook_runner_main_session_doesnt_edit(project, tmp_path):
+    """lab-admin #47: #59's main sessions edited the spec (36 times), the plan and tests themselves; authors do that."""
+    env = {"SDLC_RUNNER_PAUSE": str(tmp_path / "no-flag")}
+    root = project("stage/0007-code")
+    for p in ("docs/specs/0007-x/SPEC-0007.md", "docs/specs/0007-x/PLAN-0007.md", "api/tests/test_a.py", "api/app/a.py"):
+        assert hook(root, path=p, env=env) == "deny", p
+        assert hook(root, path=p) == "allow", p  # interactive sessions unchanged
+    for p in ("docs/specs/0007-x/decisions.md", ".stage-tmp/questions.md", ".github/workflows/ci.yml"):
+        assert hook(root, path=p, env=env) == "allow", p
 
 
 def test_hook_runner_sessions_never_poll(project, tmp_path):
