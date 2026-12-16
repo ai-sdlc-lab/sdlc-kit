@@ -1,9 +1,10 @@
-"""Body for the final PR (feature branch -> main): what the owner must look at (SPEC-0001 M-19, M-23).
+"""Body for the final PR (feature branch -> main): what the owner must look at (SPEC-0001 M-19, M-23; lab-admin #51).
 
-First what the owner decides at this merge: open high/critical findings, old debt deferred to issues, exceptions the agents added to
-security/exceptions.yml, and the session's decisions (docs/specs/<NNNN>-<slug>/decisions.md). Then every changed path the owner reviews (CODEOWNERS entries plus Makefile, tests/process/, scanner
-configs), renames as delete + add, changes to the verifier pin or the stage-gate job, and every
-exception a review report used. The owner also checks `git diff --stat` on the same paths, because this
+Status line first. Then one table of what only the owner decides: open high/critical findings, exceptions the agents
+added to security/exceptions.yml, open questions from the documents. Then everything handled without the owner as a
+count and a link (fixes, decisions.md, old debt in issues, exceptions used), never copied. Changes to the verifier pin
+or the stage-gate job are called out; every changed protected path (CODEOWNERS entries plus Makefile, tests/process/,
+scanner configs; renames as delete + add) is listed in a folded block. The owner also checks `git diff --stat` on the same paths, because this
 script is introduced by the same PR in change 0001.
 
 Usage: python3 -I -B scripts/final_pr_body.py BASE_REF
@@ -63,43 +64,21 @@ def exception_ids(text: str) -> set[str]:
     return set(re.findall(r"^- id: (EXC-[0-9]{3})\s*$", text, re.M))
 
 
-def decide_first(paths: list[str], root: Path, base_exceptions: str) -> list[str]:
-    open_items, deferred, untracked = [], [], []
+def reports(paths: list[str], root: Path) -> list[tuple[str, dict]]:
+    """(path, parsed report) for every review JSON in the change; a malformed one comes back as {"malformed": True}."""
+    out = []
     for p in paths:
         if "/reviews/" in p and p.endswith(".json") and (root / p).is_file():
             try:
                 doc = json.loads((root / p).read_text())
-                open_items += [
-                    f"{inert(doc.get('reviewer'))} {inert(f.get('id'))} [{inert(f.get('severity'))}] {inert(f.get('sr_ref'))} "
-                    f"{inert(f.get('file'))}: {inert(f.get('evidence', ''))}"
-                    for f in doc.get("findings", [])
-                    if f.get("status") == "open"
-                ]
-                for f in doc.get("findings", []):
-                    if f.get("status") != "deferred":
-                        continue
-                    what = inert(f.get("summary") or f.get("evidence", ""))
-                    ref = f"{inert(f.get('sr_ref'))} [{inert(f.get('severity'))}] {what} ({inert(doc.get('reviewer'))} {inert(f.get('id'))})"
-                    (deferred if f.get("issue") else untracked).append(f"#{inert(f.get('issue'))} {ref}" if f.get("issue") else ref)
-            except (ValueError, AttributeError, TypeError):
-                open_items.append(f"malformed report: {inert(p)}")
-    lines = ["## Decide at this merge", "", "**Open findings (high/critical, still open after the re-check)**", ""]
-    lines += [f"- {x}" for x in open_items] or ["- none"]
-    unreviewed = []
-    for p in paths:
-        if p.endswith(".unreviewed.json") and "/reviews/" in p and (root / p).is_file():
-            try:
-                for f in json.loads((root / p).read_text()).get("fixed_not_rereviewed", []):
-                    unreviewed.append(f"{inert(f.get('reviewer'))} {inert(f.get('id'))} [{inert(f.get('severity'))}] "
-                                      f"{inert(f.get('sr_ref'))} {inert(f.get('file'))}: {inert(f.get('summary', ''))}")
-            except (ValueError, AttributeError, TypeError):
-                unreviewed.append(f"malformed list: {inert(p)}")
-    lines += ["", "**Fixed by the author, not re-reviewed (low/medium, one review per stage)**", ""]
-    lines += [f"- {x}" for x in unreviewed] or ["- none"]
-    lines += ["", "**Old debt moved to issues (not blocking)**", ""] + ([f"- {x}" for x in deferred] or ["- none"])
-    lines += ["", "**Old debt, not tracked (low / info, no issue)**", ""] + ([f"- {x}" for x in untracked] or ["- none"])
-    lines += ["", "**Open questions for the owner (from the change's documents)**", ""]
-    questions = []
+                out.append((p, doc if isinstance(doc, dict) else {"malformed": True}))
+            except ValueError:
+                out.append((p, {"malformed": True}))
+    return out
+
+
+def open_questions(paths: list[str], root: Path) -> list[tuple[str, str]]:
+    found = []
     for p in paths:
         if re.fullmatch(r"docs/specs/[0-9]{4}-[a-z0-9-]+/(INT|SPEC|PLAN)-[0-9]{4}\.md", p) and (root / p).is_file():
             inside = False
@@ -107,47 +86,82 @@ def decide_first(paths: list[str], root: Path, base_exceptions: str) -> list[str
                 if line.startswith("#"):
                     inside = "open question" in line.lower()
                 elif inside and line.strip() and not line.strip().removeprefix("- ").lower().startswith("none"):
-                    questions.append(f"{inert(p.rsplit('/', 1)[-1])}: {inert(line.strip().removeprefix('- '))}")
-    lines += [f"- {q}" for q in questions[:30]] or ["- none"]
+                    found.append((p, line.strip().removeprefix("- ")))
+    return found[:30]
+
+
+def cell(s) -> str:
+    """Table-cell text: inert, but a backtick becomes a quote (not "_", which renders as italics) and "|" can't split the row."""
+    return inert(str(s).replace("`", "'")).replace("|", "/")
+
+
+def body(paths: list[str], root: Path = ROOT, diff_text: str = "", base_exceptions: str = "", url: str = "") -> str:
+    """Status first, then one table of what only the owner decides, then a count and a link for everything handled
+    without the owner (lab-admin #51). `url`: the head branch's blob URL, so file links work in the PR."""
+    link = lambda p, label=None: f"[{inert(label or p)}]({url}/{inert(p)})" if url else f"`{inert(label or p)}`"  # noqa: E731
+    docs = reports(paths, root)
+    rows = []  # what, why it needs the owner, if merged, if not merged, recommended
+    for p, doc in docs:
+        if doc.get("malformed"):
+            rows.append((f"Unreadable review report {inert(p)}", "a review result can't be checked", "merge without it",
+                         "an author re-runs that review", "Don't merge"))
+            continue
+        for f in doc.get("findings", []):
+            if isinstance(f, dict) and f.get("status") == "open":
+                rows.append((f"{cell(f.get('id'))} ({cell(f.get('severity'))}, {cell(f.get('sr_ref'))}): "
+                             f"{cell(f.get('summary') or f.get('evidence', ''))[:120]} in `{cell(f.get('file'))}`",
+                             "high/critical finding still open after the re-check; only you can accept it",
+                             "it ships unfixed; add an exception", "the fix goes back to an author", "Don't merge"))
     ex = root / EXCEPTIONS
-    new = sorted(exception_ids(ex.read_text()) - exception_ids(base_exceptions)) if ex.is_file() else []
-    lines += ["", f"**Exceptions added in this PR (`{EXCEPTIONS}`)**", ""]
-    if new:
-        blocks = ex.read_text().split("\n- ")
-        for b in blocks:
-            if any(re.match(rf"(- )?id: {i}\s", b) for i in new):
-                lines += [f"- {inert(' '.join(b.split()))}"]
-    else:
-        lines += ["- none"]
-    lines += ["", "**Decisions the session took without asking**", ""]
+    for i in sorted(exception_ids(ex.read_text()) - exception_ids(base_exceptions)) if ex.is_file() else []:
+        rows.append((f"Exception {i} added in `{EXCEPTIONS}`", "an accepted risk needs your approval",
+                     "the risk is accepted", "remove it; the finding must be fixed", "Read it first"))
+    for p, q in open_questions(paths, root):
+        rows.append((f"{cell(q)} ({inert(p.rsplit('/', 1)[-1])})", "the documents left it to you",
+                     "the session's assumption stands (decisions.md)", "answer in a comment; it gets changed before merge", "-"))
+    n = len(rows)
+    lines = [f"## ❌ Not ready to merge: {n} decision{'s' if n != 1 else ''} for you" if n else "## ✅ Nothing for you to decide: check the protected files, then merge", ""]
+    if rows:
+        lines += ["### Your decisions", "", "| # | What | Why it needs you | If you merge | If you don't | Recommended |", "|---|---|---|---|---|---|"]
+        lines += [f"| {k} | " + " | ".join(r) + " |" for k, r in enumerate(rows, 1)]
+        lines += [""]
+    if "verify.yml@" in diff_text:
+        lines += ["**A verifier pin (`verify.yml@<sha>`) changes in this PR.**", ""]
+    if "stage-gate" in diff_text:
+        lines += ["**The `stage-gate` job changes in this PR.**", ""]
+    folder = next((p.split("/reviews/")[0] for p, _ in docs), "")
+    fixed = deferred = untracked = 0
+    issues, used = [], set()
+    for p, doc in docs:
+        if p.endswith(".unreviewed.json"):
+            fixed += len(doc.get("fixed_not_rereviewed") or [])
+        for f in doc.get("findings", []) if not doc.get("malformed") else []:
+            if not isinstance(f, dict):
+                continue
+            if f.get("status") == "deferred":
+                if f.get("issue"):
+                    deferred += 1
+                    issues.append(f"#{inert(f['issue'])}")
+                else:
+                    untracked += 1
+            if f.get("exception"):
+                used.add(inert(f["exception"]))
     dec = [p for p in paths if re.fullmatch(r"docs/specs/[0-9]{4}-[a-z0-9-]+/decisions\.md", p) and (root / p).is_file()]
-    for p in dec:
-        lines += [f"- {inert(x.strip().removeprefix('- '))}" for x in (root / p).read_text().splitlines()[:100] if x.strip() and not x.startswith("#")]
-    if not dec:
-        lines += ["- none recorded"]
-    return lines + [""]
-
-
-def body(paths: list[str], root: Path = ROOT, diff_text: str = "", base_exceptions: str = "") -> str:
+    n_dec = sum(1 for p in dec for x in (root / p).read_text().splitlines() if x.strip().startswith("- "))
+    reviews = link(folder + "/reviews", "reviews/") if folder else "`reviews/`"
+    lines += ["### Handled without you (nothing to read)", ""]
+    lines += [f"- ✅ {fixed} finding{'s' if fixed != 1 else ''} fixed by the authors (low/medium, not re-reviewed): {reviews}"]
+    lines += [f"- ✅ {n_dec} decision{'s' if n_dec != 1 else ''} taken by the session: " + (", ".join(link(p, "decisions.md") for p in dec) or "none recorded")]
+    lines += [f"- ✅ {deferred} old problem{'s' if deferred != 1 else ''} moved to issues: {', '.join(sorted(set(issues)))}" if deferred else "- ✅ 0 old problems moved to issues"]
+    if untracked:
+        lines += [f"- ✅ {untracked} old low/info problem{'s' if untracked != 1 else ''}, no issue: {reviews}"]
+    if used:
+        lines += [f"- ✅ Exceptions used by reviews: {', '.join(sorted(used))} ({link(EXCEPTIONS)})"]
     pats = protected_patterns(root)
     prot = [p for p in paths if is_protected(p, pats)]
-    lines = decide_first(paths, root, base_exceptions) + ["## Owner review: protected changes", ""]
-    lines += [f"- `{inert(p)}`" for p in prot] or ["- none"]
-    if "verify.yml@" in diff_text:
-        lines += ["", "**A verifier pin (`verify.yml@<sha>`) changes in this PR.**"]
-    if "stage-gate" in diff_text:
-        lines += ["", "**The `stage-gate` job changes in this PR.**"]
-    used = []
-    for p in paths:
-        if "/reviews/" in p and p.endswith(".json") and (root / p).is_file():
-            try:
-                doc = json.loads((root / p).read_text())
-                for f in doc.get("findings", []):
-                    if f.get("exception"):
-                        used.append(f"{inert(f.get('exception'))}: {inert(doc.get('reviewer'))} {inert(f.get('id'))} ({inert(f.get('sr_ref'))})")
-            except (ValueError, AttributeError, TypeError):
-                used.append(f"malformed report: {inert(p)}")
-    lines += ["", "## Exceptions used", ""] + ([f"- {u}" for u in sorted(set(used))] or ["- none"])
+    lines += ["", f"<details><summary>Protected files changed ({len(prot)}): check before merging</summary>", ""]
+    lines += [f"- {link(p)}" for p in prot] or ["- none"]
+    lines += ["", "</details>"]
     return "\n".join(lines) + "\n"
 
 
@@ -164,4 +178,8 @@ if __name__ == "__main__":
     old = subprocess.run(
         ["git", "-C", str(ROOT), "show", f"{base}:{EXCEPTIONS}"], capture_output=True, text=True, check=False
     ).stdout
-    print(body(changed(base), diff_text=diff, base_exceptions=old))
+    head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
+    origin = subprocess.run(["git", "-C", str(ROOT), "remote", "get-url", "origin"], capture_output=True, text=True).stdout.strip()
+    m = re.fullmatch(r"(?:https://github\.com/|git@github\.com:)([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?", origin)
+    url = f"https://github.com/{m.group(1)}/blob/{head}" if m and REF.match(head) else ""
+    print(body(changed(base), diff_text=diff, base_exceptions=old, url=url))
