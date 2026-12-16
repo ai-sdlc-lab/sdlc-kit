@@ -40,8 +40,29 @@ What it must not do or touch, so the agents don't over-build.
 Links to existing pages, docs or earlier issues; screenshots; anything you already decided.
 ```
 
-Good issues are **one change each**: if "Done when" covers two unrelated features, split it into two issues.
-Small and clear beats big and vague. A small change costs less usage and gets a smaller PR to review.
+## Size: small parts, split along the natural seams
+**If you use an AI to write issues, give it this section.**
+
+One issue = **one part you can check by itself** when it's merged. When in doubt, split.
+- **Aim for about 30 minutes of agent work; at most about an hour.** Signs that an issue is too big: "Done when" has
+  more than about 5 items, or it touches several layers at once (outside service + storage + API + web pages +
+  infrastructure), or it reads as "build feature X" rather than "add one piece of X".
+- **Split logically, not by the clock.** Each part is something that makes sense on its own: a connection to an
+  outside service, storing the data, an API, a page, a deploy step. Don't cut a part in the middle just to hit 30 minutes.
+- **Order the parts so each merge works.** Earlier parts must not need later ones. Mark the order with "blocked by"
+  (below). A part may be invisible on the site (e.g. "store the repos"); then "Done when" says how to check it
+  (a test, a log line, a value in the table).
+- **Why:** a long run hits the usage limit, stops and waits for the next window (up to hours). The pause and
+  restart is where runs break. Small parts finish in one go, fail cheaply, give small PRs to review, and an urgent fix
+  only waits for the current part instead of a whole feature.
+
+Example: "Inventory of the GitHub org" is too big. As parts: (1) connect the GitHub App (key in the secret store,
+sign-in token), (2) store repos and packages from a scheduled scan, (3) store the open alerts, (4) read API with
+role access, (5) the list and repo pages, (6) deploy and the 5-minute schedule. Each is blocked by the one before it.
+
+The intent stage checks the size too: if an issue is still too big, it proposes a split in a comment instead of
+building. Reply in a comment that you approve the split (or change it) and add `ready` again; it then opens the part
+issues, links them, and closes the big one.
 
 ## Rules for the content
 - No passwords, keys, tokens or real personal data. Never paste a secret, not even a test one.

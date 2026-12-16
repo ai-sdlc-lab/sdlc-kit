@@ -8,6 +8,7 @@ the change's feature branch, never into main.
   review --change NNNN --stage STAGE --round N R=FILE ...   validate reviewer outputs, gate (state in .stage-tmp/)
   report --change NNNN --stage STAGE                        one report per reviewer (deferred -> GitHub issue)
   ship   --change NNNN --stage STAGE --title T              commit, push, PR into the feature branch, CI, merge
+  split  --issue N                                         open the approved part issues (readiness file), close N
   final  --change NNNN --title T [--issue N]                final PR into main (never merged here); closes issue N on merge
   next   --issue N                                         where the change for issue N stands: change, slug, next stage (SPEC-A4)
 
@@ -491,10 +492,38 @@ def final(a) -> int:
     return out({"ok": r.returncode == 0, "pr": r.stdout.strip(), "errors": [r.stderr.strip()[-300:]] if r.returncode else []})
 
 
+def split(a) -> int:
+    """docs/issues.md "Size": open the owner-approved parts in build order (ready, each blocked by the one before),
+    label the big issue `split` and close it. Parts come from the readiness file, never from the session's own text."""
+    plan = json.loads((TMP / "intent-intent-readiness.json").read_text()).get("split") or {}
+    parts = plan.get("parts") or []
+    if not plan.get("approved") or not 2 <= len(parts) <= 8:
+        return out({"ok": False, "errors": ["no approved split of 2-8 parts in .stage-tmp/intent-intent-readiness.json"]})
+    made, prev = [], None
+    for i, part in enumerate(parts, 1):
+        body = f"{part['body']}\n\n---\nPart {i} of {len(parts)}, split from #{a.issue}."
+        r = run("gh", "issue", "create", "--title", part["title"], "--body", body, "--label", "ready")
+        if r.returncode:
+            return out({"ok": False, "created": made, "errors": [r.stderr.strip()[-300:]]})
+        n = int(r.stdout.strip().rsplit("/", 1)[-1])
+        if prev:
+            pid = run("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{prev}", "--jq", ".id").stdout.strip()
+            r = run("gh", "api", "-X", "POST", f"repos/{{owner}}/{{repo}}/issues/{n}/dependencies/blocked_by", "-F", f"issue_id={pid}")
+            if r.returncode:
+                return out({"ok": False, "created": made + [n], "errors": [f"blocked-by #{n}: {r.stderr.strip()[-300:]}"]})
+        made.append(n)
+        prev = n
+    listing = "\n".join(f"{i}. #{n}" for i, n in enumerate(made, 1))
+    run("gh", "issue", "edit", str(a.issue), "--add-label", "split", "--remove-label", "in-progress")
+    run("gh", "issue", "close", str(a.issue), "--reason", "not planned", "--comment", f"Split into parts, built in this order:\n{listing}")
+    return out({"ok": True, "parts": made})
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("next").add_argument("--issue", type=int, required=True)
+    sub.add_parser("split").add_argument("--issue", type=int, required=True)
     for name in ("start", "review", "report", "ship", "final"):
         s = sub.add_parser(name)
         s.add_argument("--change", required=True)
@@ -511,8 +540,8 @@ def main(argv=None) -> int:
     st.add_argument("--n", help="step ID from the plan's table, e.g. P-03")
     st.add_argument("--clear", action="store_true")
     a = p.parse_args(argv)
-    if a.cmd == "next":
-        return next_stage(a)
+    if a.cmd in ("next", "split"):
+        return {"next": next_stage, "split": split}[a.cmd](a)
     if not CHANGE.match(a.change) or (getattr(a, "slug", None) and not SLUG.match(a.slug)):
         return out({"ok": False, "errors": ["bad change number or slug"]})
     return {"start": start, "review": review, "report": report, "ship": ship, "final": final, "step": step}[a.cmd](a)

@@ -205,3 +205,26 @@ def test_start_stops_on_a_merge_conflict(tmp_path, monkeypatch, capsys):
     assert stage_step.main(["start", "--change", "0009", "--slug", "x", "--stage", "plan"]) == 1
     assert "merge" in json.loads(capsys.readouterr().out)["errors"][0]
     assert git("status", "--porcelain") == ""  # merge aborted, nothing half-merged
+
+
+def test_split_opens_parts_in_order_blocked_and_closes_the_issue(tmp_path, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(stage_step, "TMP", tmp_path)
+    parts = [{"title": f"part {i}", "body": "## What and why\nx"} for i in (1, 2, 3)]
+    (tmp_path / "intent-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": False, "parts": parts}}))
+    assert stage_step.main(["split", "--issue", "9"]) == 1  # not approved by the owner: nothing opened
+    (tmp_path / "intent-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": True, "parts": parts}}))
+    calls, num = [], iter(range(20, 30))
+
+    def fake(*args, **kw):
+        calls.append(args)
+        stdout = f"https://github.com/o/r/issues/{next(num)}" if args[:3] == ("gh", "issue", "create") else "555"
+        return subprocess.CompletedProcess(args, 0, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(stage_step, "run", fake)
+    assert stage_step.main(["split", "--issue", "9"]) == 0
+    blocked = [c[4] for c in calls if "-X" in c]
+    assert blocked == ["repos/{owner}/{repo}/issues/21/dependencies/blocked_by", "repos/{owner}/{repo}/issues/22/dependencies/blocked_by"]
+    assert any(c[:4] == ("gh", "issue", "close", "9") for c in calls)
+    assert any(c[:4] == ("gh", "issue", "edit", "9") and "split" in c for c in calls)
