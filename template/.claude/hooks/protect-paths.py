@@ -302,6 +302,9 @@ def main() -> None:
         deny(root, event, "agent_contract", "agent_type without agent_id")
     subagent = bool(event.get("agent_id"))
     tool, ti = event.get("tool_name"), event["tool_input"]
+    if os.environ.get("SDLC_RUNNER_PAUSE") and (tool == "Monitor" or (tool == "Bash" and ti.get("run_in_background"))):
+        deny(root, event, "no_polling", "runner sessions wait inside one foreground call (each Bash call has 10 minutes); "
+             "ship waits for CI itself; a subagent's result arrives by itself")
     if tool == "Bash":
         if subagent:
             deny(root, event, "subagent_no_shell", str(event.get("agent_type")))
