@@ -95,7 +95,8 @@ def test_final_pr_body_lists_protected_changes(tmp_path):
     paths = [".github/workflows/security.yml", "api/app/main.py", "stages.yml", "docs/specs/0007-x/reviews/CODE-0007.security-code-reviewer.json"]
     body = final_pr_body.body(paths, root=tmp_path, diff_text="uses: x/verify.yml@abc")
     assert "`.github/workflows/security.yml`" in body and "`stages.yml`" in body and "api/app/main.py" not in body
-    assert "EXC-002: security-code-reviewer SCR-001 (SR-004)" in body and "verifier pin" in body
+    assert "Exceptions used by reviews: EXC-002" in body and "verifier pin" in body
+    assert body.startswith("## ✅ Nothing for you to decide") and "<details><summary>Protected files changed (2)" in body
 
 
 def test_final_pr_body_lists_renamed_protected_files_and_codeowners_paths(tmp_path):
@@ -157,10 +158,12 @@ def test_final_pr_body_starts_with_what_the_owner_decides(tmp_path):
     )
     paths = ["docs/specs/0007-x/reviews/CODE-0007.security-code-reviewer.json", "docs/specs/0007-x/decisions.md", "security/exceptions.yml"]
     body = final_pr_body.body(paths, root=tmp_path, base_exceptions="- id: EXC-001\n")
-    top = body.split("## Owner review")[0]
-    assert "SCR-002 [high] SR-005" in top and "no Cache-Control" in top
-    assert "EXC-002" in top and "EXC-001" not in top
-    assert "#31 SR-006 [high]" in top.split("Old debt")[1]
+    top, handled = body.split("### Handled without you")
+    assert top.startswith("## ❌ Not ready to merge: 2 decisions for you")
+    assert "| 1 | SCR-002 (high, SR-005): stack trace in 500 in `api/app/main.py` |" in top
+    assert "Exception EXC-002 added" in top and "EXC-001" not in top
+    assert "no Cache-Control" not in body and "1 decision taken by the session" in handled  # counted and linked, not copied
+    assert "1 old problem moved to issues: #31" in handled
 
 
 def test_final_pr_body_lists_untracked_debt_and_open_questions(tmp_path):
@@ -171,10 +174,9 @@ def test_final_pr_body_lists_untracked_debt_and_open_questions(tmp_path):
         {"id": "AUD-002", "severity": "info", "sr_ref": "SR-007", "file": "x", "evidence": "e", "status": "deferred", "pre_existing": True, "summary": "shared concurrency"}]}))
     (ch / "SPEC-0007.md").write_text("# SPEC-0007\n\n## Open questions for the owner\n\n- Is failure logging wanted?\n- None that block this change.\n\n## Other\n\n- not a question\n")
     paths = ["docs/specs/0007-x/reviews/SPEC-0007.security-requirements-auditor.json", "docs/specs/0007-x/SPEC-0007.md"]
-    top = final_pr_body.body(paths, root=tmp_path).split("## Owner review")[0]
-    assert "#65 SR-001 [medium] 404 not 422" in top.split("not tracked")[0]
-    assert "SR-007 [info] shared concurrency" in top.split("not tracked")[1]
-    assert "SPEC-0007.md: Is failure logging wanted?" in top and "not a question" not in top and "None that block" not in top
+    top, handled = final_pr_body.body(paths, root=tmp_path).split("### Handled without you")
+    assert "1 old problem moved to issues: #65" in handled and "1 old low/info problem, no issue" in handled
+    assert "| 1 | Is failure logging wanted? (SPEC-0007.md) |" in top and "not a question" not in top and "None that block" not in top
 
 
 def test_final_pr_body_lists_fixed_not_rereviewed(tmp_path):
@@ -184,8 +186,19 @@ def test_final_pr_body_lists_fixed_not_rereviewed(tmp_path):
     (ch / "SPEC-0007.unreviewed.json").write_text(json.dumps({"stage": "spec", "change": "0007", "fixed_not_rereviewed": [
         {"reviewer": "security-architect", "id": "ARC-004", "severity": "medium", "sr_ref": "SR-004", "file": "x",
          "line": 3, "summary": "headers missing"}]}))
-    top = final_pr_body.body(["docs/specs/0007-x/reviews/SPEC-0007.unreviewed.json"], root=tmp_path).split("## Owner review")[0]
-    assert "security-architect ARC-004 [medium] SR-004 x: headers missing" in top.split("not re-reviewed")[1].split("Old debt")[0]
+    body = final_pr_body.body(["docs/specs/0007-x/reviews/SPEC-0007.unreviewed.json"], root=tmp_path)
+    assert "1 finding fixed by the authors (low/medium, not re-reviewed): `reviews/`" in body
+    assert "headers missing" not in body
+
+
+def test_final_pr_body_table_cells_stay_in_their_row(tmp_path):
+    """lab-admin #51: a question with '|' or backticks can't break the decisions table or turn into italics."""
+    ch = tmp_path / "docs/specs/0007-x"
+    ch.mkdir(parents=True)
+    (ch / "SPEC-0007.md").write_text("# SPEC-0007\n\n## Open questions for the owner\n\n- Use `a` | `b`?\n")
+    top = final_pr_body.body(["docs/specs/0007-x/SPEC-0007.md"], root=tmp_path).split("### Handled")[0]
+    row = next(ln for ln in top.splitlines() if ln.startswith("| 1 |"))
+    assert row.count("|") == 7 and "Use 'a' / 'b'?" in row
 
 
 def test_junit_merge_refuses_entities_and_merges_suites(tmp_path):
