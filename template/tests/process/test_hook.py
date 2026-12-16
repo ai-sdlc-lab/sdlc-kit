@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -326,6 +327,18 @@ def test_hook_runner_sessions_dont_explore(project, tmp_path):
         assert hook(root, tool="Bash", command=c, env=env) == "deny", c
     assert hook(root, tool="Bash", command="git status --short", env=env) == "allow"
     assert hook(root, tool="Bash", command="ls docs") == "allow"  # interactive sessions keep their allow list
+
+
+
+def test_hook_runner_sessions_never_poll(project, tmp_path):
+    """Waiting is one blocking call: no Monitor, no background shell in runner sessions; settings give Bash 10 minutes."""
+    root, env = project("stage/0007-code"), {"SDLC_RUNNER_PAUSE": str(tmp_path / "no-flag")}
+    bg = {"tool_input": {"command": "make test", "run_in_background": True}}
+    assert hook(root, tool="Monitor", env=env) == "deny"
+    assert hook(root, tool="Bash", extra=bg, env=env) == "deny"
+    assert hook(root, tool="Bash", command="make test", env=env) == "allow"
+    s = json.loads((Path(__file__).parents[2] / ".claude/settings.json").read_text())
+    assert s["env"]["BASH_DEFAULT_TIMEOUT_MS"] == "600000" and "Monitor" in s["hooks"]["PreToolUse"][0]["matcher"]
 
 
 def test_hook_step_scope_narrows_author_writes(project):
