@@ -34,7 +34,10 @@ jobs:
       - run: pip install --require-hashes -r api/requirements.txt -r api/requirements-dev.txt
       - name: ruff
         working-directory: api
-        run: ruff check . && ruff format --check .
+        # Annotations reach runner sessions through the API (stage_step.py ship); job logs don't.
+        run: |
+          ruff check --output-format=github .
+          ruff format --check . || { echo "::error::ruff format: files need formatting (make fmt)"; exit 1; }
       - run: make test-api PY=python # SDLC workflow tests run in security.yml job `tests`
 
   web:

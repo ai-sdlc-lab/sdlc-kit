@@ -228,3 +228,21 @@ def test_split_opens_parts_in_order_blocked_and_closes_the_issue(tmp_path, monke
     assert blocked == ["repos/{owner}/{repo}/issues/21/dependencies/blocked_by", "repos/{owner}/{repo}/issues/22/dependencies/blocked_by"]
     assert any(c[:4] == ("gh", "issue", "close", "9") for c in calls)
     assert any(c[:4] == ("gh", "issue", "edit", "9") and "split" in c for c in calls)
+
+
+def test_ship_says_why_ci_is_red_without_job_logs(monkeypatch):
+    """#59: job logs were unreadable in the sandbox and ship returned nothing; reasons come from the API."""
+    import subprocess
+
+    def fake(*args, **kw):
+        out = ""
+        if "check-runs/153/annotations" in " ".join(args):
+            out = "api/app/x.py:2 E501 Line too long (111 > 110)\n.github:1 Process completed with exit code 1.\n"
+        elif "issues/81/comments" in " ".join(args):
+            out = "<!-- appsec-verify -->\n### verify: failed\n- named tests: test_x: not found\n"
+        return subprocess.CompletedProcess(args, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(stage_step, "run", fake)
+    why = stage_step.why_failed("81", [{"name": "api: lint", "link": "https://github.com/o/r/actions/runs/9/job/153"}])
+    assert why == {"api: lint": ["api/app/x.py:2 E501 Line too long (111 > 110)"],
+                   "verify comment": ["named tests: test_x: not found"]}

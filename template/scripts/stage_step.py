@@ -411,6 +411,26 @@ def checks(pr: str) -> list[dict]:
     return json.loads(r.stdout or "[]")
 
 
+def why_failed(pr: str, failed: list[dict]) -> dict:
+    """Why CI is red, from api.github.com only: job logs download from a storage host the sandbox blocks
+    (#59 got empty logs and asked the owner). Check-run annotations (CI prints failures as ::error) and the
+    verifier's PR comment."""
+    why = {}
+    for c in failed:
+        m = re.search(r"/job/([0-9]+)", c.get("link", ""))
+        r = run("gh", "api", f"repos/{{owner}}/{{repo}}/check-runs/{m.group(1)}/annotations", "--jq",
+                '.[] | "\\(.path):\\(.start_line) \\(.message)"') if m else None
+        lines = [x for x in (r.stdout.splitlines() if r and r.returncode == 0 else []) if "exit code" not in x]
+        if r and r.returncode:
+            lines = [f"annotations unreadable: {r.stderr.strip()[-200:]}"]
+        why[c["name"]] = [x[-300:] for x in lines][:20]
+    r = run("gh", "api", f"repos/{{owner}}/{{repo}}/issues/{pr}/comments", "--jq",
+            '.[] | select(.body | startswith("<!-- appsec-verify -->")) | .body')
+    if r.returncode == 0 and r.stdout.strip():
+        why["verify comment"] = [x[2:][-300:] for x in r.stdout.splitlines() if x.startswith("- ")][:20]
+    return why
+
+
 def open_pr(branch: str) -> dict | None:
     """The open PR of this branch. A merged or closed PR with the same branch name (an earlier attempt of the
     same change) never counts: found by the rehearsal, ship 'merged' an old, already merged PR."""
@@ -453,13 +473,7 @@ def ship(a) -> int:
         time.sleep(20)
     failed = [c for c in cs if c["bucket"] == "fail"]
     if failed:
-        logs = []
-        for c in failed[:3]:
-            m = re.search(r"/runs/([0-9]+)", c.get("link", ""))
-            if m:
-                lines = run("gh", "run", "view", m.group(1), "--log-failed").stdout.splitlines()
-                logs.append({c["name"]: [x[-200:] for x in lines if re.search(r"FAIL|Error|error|assert", x)][-15:]})
-        return out({"ok": False, "pr": num, "failed": [c["name"] for c in failed], "logs": logs})
+        return out({"ok": False, "pr": num, "failed": [c["name"] for c in failed], "why": why_failed(num, failed)})
     r = run("gh", "pr", "merge", num, "--merge", "--delete-branch")
     state = run("gh", "pr", "view", num, "--json", "state", "-q", ".state").stdout.strip()
     if state != "MERGED":
