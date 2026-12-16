@@ -40,7 +40,7 @@ jobs:
         with:
           node-version: "24"
       # Every test suite of the project, one JUnit file `junit.xml` for the named-test check (Makefile).
-      - run: make ci-test
+      - run: bash scripts/ci_errors.sh make ci-test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -231,4 +231,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::a job this check waits for did not succeed ($RESULTS): its own red check says why"; exit 1; }; done

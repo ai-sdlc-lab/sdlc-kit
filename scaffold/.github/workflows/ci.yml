@@ -38,7 +38,7 @@ jobs:
         run: |
           ruff check --output-format=github .
           ruff format --check . || { echo "::error::ruff format: files need formatting (make fmt)"; exit 1; }
-      - run: make test-api PY=python # SDLC workflow tests run in security.yml job `tests`
+      - run: bash scripts/ci_errors.sh make test-api PY=python # SDLC workflow tests run in security.yml job `tests`
 
   web:
     name: "web: build"
@@ -134,4 +134,4 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           echo "$RESULTS"
-          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
+          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::a job this check waits for did not succeed ($RESULTS): its own red check says why"; exit 1; }; done

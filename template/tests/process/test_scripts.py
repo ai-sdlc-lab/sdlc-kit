@@ -215,3 +215,17 @@ def test_preflight_requires_the_sandbox(tmp_path):
     del s["sandbox"]
     (tmp_path / ".claude/settings.json").write_text(json.dumps(s))
     assert any("sandbox" in e for e in preflight.settings_problems(tmp_path))
+
+
+def test_ci_errors_turns_test_failures_into_annotations():
+    # ship reads these from GitHub's API; without them a failing test came back with no reason (rehearsal 12-16)
+    from conftest import ROOT
+
+    sh = ROOT / "scripts/ci_errors.sh"
+    run = lambda c: subprocess.run(["bash", str(sh), "sh", "-c", c], capture_output=True, text=True)  # noqa: E731
+    r = run('echo ok; echo "FAILED api/tests/t.py::test_x - assert 100% == 2"; exit 1')
+    assert r.returncode == 1 and "::error::FAILED api/tests/t.py::test_x - assert 100%25 == 2" in r.stdout
+    r = run("echo boom; exit 3")
+    assert r.returncode == 3 and "::error::boom" in r.stdout
+    r = run("echo fine")
+    assert r.returncode == 0 and "::error::" not in r.stdout
