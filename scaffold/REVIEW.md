@@ -4,7 +4,7 @@ LLM reviewers only produce findings; a deterministic gate (`appsec-baseline/gate
 
 | When | Check | Covers | Required |
 |---|---|---|---|
-| Each stage, locally | reviewers from `stages.yml` (intent-completeness, spec-completeness, architecture-conformance, security-requirements-auditor, security-architect, security-code-reviewer, workflow-iac-reviewer) | completeness, architecture fit, requirements traceability, threat model, code vs. SRs and mitigations, workflows/IaC | gate allows before the stage PR |
+| Each stage, locally | reviewers from `stages.yml`: design: security-requirements-auditor, security-architect; code: security-code-reviewer, architecture-conformance, workflow-iac-reviewer | requirements traceability, threat model, code vs. SRs and mitigations, code vs. design and architecture, workflows/IaC | gate allows before the stage PR |
 <!-- @@IF:deploy@@ -->
 | Every PR | `build-and-test` | ruff, pytest, tsc + build, terraform fmt/validate, tflint, kind deploy + health | yes |
 <!-- @@END:deploy@@ -->

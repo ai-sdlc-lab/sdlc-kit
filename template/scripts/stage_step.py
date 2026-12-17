@@ -27,9 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 APPSEC = ROOT / ".appsec-baseline"
 TMP = ROOT / ".stage-tmp"
 sys.path.insert(0, str(APPSEC / "stage"))
-from common import STAGE_PREFIX, is_doc, load_yaml, sha256_file  # noqa: E402
+from common import PRODUCES, STAGE_PREFIX, artifact_hash, is_doc, load_yaml, sha256_file  # noqa: E402
 
-PRODUCES = {("spec", "security-requirements-auditor"): "TRACE", ("spec", "security-architect"): "THREAT"}
 CHANGE = re.compile(r"^[0-9]{4}$")
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+){0,4}$")
 CI_WAIT = 540  # seconds; under the 10-minute tool limit. "pending" means: run ship again.
@@ -59,6 +58,20 @@ def feature(change: str, slug: str | None = None) -> str:
     return f"feature/{change}-{slug or folder(change).name[5:]}"
 
 
+def stage_order() -> tuple[str, ...]:
+    """The stages in stages.yml, in order: design, code (two-stage process since 2026-12-17)."""
+    return tuple(load_yaml(ROOT / "stages.yml")["stages"])
+
+
+def change_doc(change: str, kinds: tuple[str, ...]) -> Path | None:
+    """The first of the change's documents that exists, e.g. DESIGN before INT (changes from before keep theirs)."""
+    for k in kinds:
+        hits = sorted((ROOT / "docs" / "specs").glob(f"{change}-*/{k}-{change}.md"))
+        if hits:
+            return hits[0]
+    return None
+
+
 def model_of(reviewer: str) -> str:
     for p in (ROOT / ".claude/agents" / f"{reviewer}.md", APPSEC / "agents" / f"{reviewer}.md"):
         if p.is_file():
@@ -82,7 +95,9 @@ def load_state(change: str, stage: str) -> dict:
 
 def start(a) -> int:
     feat, stage_branch = feature(a.change, a.slug), f"stage/{a.change}-{a.stage}"
-    if a.stage == "intent" and run("git", "rev-parse", "--verify", "--quiet", feat).returncode:
+    run("git", "fetch", "--quiet", "origin")
+    exists = any(run("git", "rev-parse", "--verify", "--quiet", ref).returncode == 0 for ref in (feat, f"origin/{feat}"))
+    if a.stage in ("design", "intent") and not exists:  # a branch only on GitHub (another clone) is checked out below
         steps = [("git", "checkout", "main"), ("git", "pull", "--ff-only", "origin", "main"), ("git", "checkout", "-b", feat)]
     else:
         # Every stage runs on the current main's process (skill, hook, scripts, baseline lock), the same version as
@@ -114,12 +129,12 @@ def start(a) -> int:
 
 
 def requirements(change: str) -> Path:
-    """SPEC-A4: only the requirements whose triggers the intent names (all of them before the intent has triggers)."""
+    """SPEC-A4: only the requirements whose triggers the design (or intent) names (all of them before it has any)."""
     TMP.mkdir(exist_ok=True)
     dest, reqs = TMP / f"{change}-requirements.md", APPSEC / "requirements" / "security-requirements.md"
-    ints = sorted((ROOT / "docs" / "specs").glob(f"{change}-*/INT-{change}.md"))
-    if ints:
-        py(str(APPSEC / "stage" / "select_reqs.py"), str(reqs), str(ints[0]), str(dest))
+    doc = change_doc(change, ("DESIGN", "INT"))
+    if doc:
+        py(str(APPSEC / "stage" / "select_reqs.py"), str(reqs), str(doc), str(dest))
     else:
         dest.write_text(reqs.read_text())
     return dest
@@ -131,9 +146,13 @@ USES = re.compile(r"^\|\s*#\s*\|\s*Files\s*\|.*\bUses\b", re.MULTILINE)
 
 
 def plan_text(change: str) -> str:
-    """The reviewed plan on the feature branch (the hook reads the same), never the working tree."""
-    rel = f"docs/specs/{folder(change).name}/PLAN-{change}.md"
-    return run("git", "show", f"{feature(change)}:{rel}").stdout
+    """The reviewed steps (DESIGN, or PLAN before) on the feature branch (the hook reads the same), never the working
+    tree."""
+    for kind in ("DESIGN", "PLAN"):
+        r = run("git", "show", f"{feature(change)}:docs/specs/{folder(change).name}/{kind}-{change}.md")
+        if r.returncode == 0:
+            return r.stdout
+    return ""
 
 
 def step(a) -> int:
@@ -153,7 +172,7 @@ def step(a) -> int:
         return out({"ok": bool(rows), "per_step": bool(USES.search(text)), "steps": [r["id"] for r in rows]})
     row = next((r for r in rows if r["id"] == a.n), None)
     if not row:
-        return out({"ok": False, "errors": [f"no step {a.n} in PLAN-{a.change}.md"]})
+        return out({"ok": False, "errors": [f"no step {a.n} in the steps of change {a.change}"]})
     line = next(ln for ln in text.splitlines() if re.match(rf"^\|\s*{re.escape(a.n)}\s*\|", ln))
     ids = sorted(row["implements"])
     notes = [
@@ -171,11 +190,12 @@ def step(a) -> int:
 
 # --- next ----------------------------------------------------------------------------------------
 
-ORDER = ("intent", "spec", "plan", "code")
+LEGACY_ORDER = ("intent", "spec", "plan", "code")
 
 
 def next_stage(a) -> int:
-    """From GitHub's branches: the change whose intent names issue #N, and the first stage without merged reports."""
+    """From GitHub's branches: the change whose design (or intent) names issue #N, and the first stage without merged
+    reports."""
     run("git", "fetch", "--quiet", "origin")
     heads = run("git", "branch", "-r", "--list", "origin/feature/[0-9][0-9][0-9][0-9]-*").stdout.split()
     for ref in sorted(heads):
@@ -183,17 +203,20 @@ def next_stage(a) -> int:
         if not m:
             continue
         change, slug = m.groups()
-        intent = run("git", "show", f"{ref}:docs/specs/{change}-{slug}/INT-{change}.md").stdout
-        if not re.search(rf"#{a.issue}\b", intent):
+        design = run("git", "show", f"{ref}:docs/specs/{change}-{slug}/DESIGN-{change}.md")
+        legacy = run("git", "show", f"{ref}:docs/specs/{change}-{slug}/INT-{change}.md")
+        if not re.search(rf"#{a.issue}\b", design.stdout + legacy.stdout):
             continue
         files = run("git", "ls-tree", "-r", "--name-only", ref, f"docs/specs/{change}-{slug}/reviews/").stdout
-        done = [s for s in ORDER if re.search(rf"/{STAGE_PREFIX[s]}-{change}\.[a-z-]+\.json$", files, re.M)]
-        nxt = next((s for s in ORDER if s not in done), None)
+        # a change begun before the two-stage process (it has an intent) keeps its four stages
+        order = LEGACY_ORDER if legacy.returncode == 0 else stage_order()
+        done = [s for s in order if re.search(rf"/{STAGE_PREFIX[s]}-{change}\.[a-z-]+\.json$", files, re.M)]
+        nxt = next((s for s in order if s not in done), None)
         if nxt is None:
             pr = run("gh", "pr", "list", "--base", "main", "--head", f"feature/{change}-{slug}", "--json", "number", "-q", ".[0].number")
             nxt = "done" if pr.stdout.strip() else "final"
         return out({"ok": True, "change": change, "slug": slug, "next": nxt})
-    return out({"ok": True, "change": None, "slug": None, "next": "intent"})
+    return out({"ok": True, "change": None, "slug": None, "next": stage_order()[0]})
 
 
 # --- review --------------------------------------------------------------------------------------
@@ -372,13 +395,13 @@ def report(a) -> int:
         if a.stage == "code":
             scope = code_scope(a.change, conditional.get(rev, r"^"))
         else:
-            scope = [f"{rel}/{STAGE_PREFIX[a.stage]}-{a.change}.md"]
+            scope = [f"{rel}/{STAGE_PREFIX[a.stage]}-{a.change}.md"]  # a DESIGN's hash stops at its steps
         produced = {}
         if (a.stage, rev) in PRODUCES:
             p = f"{rel}/{PRODUCES[(a.stage, rev)]}-{a.change}.md"
             produced[p] = sha256_file(ROOT / p)
         doc = {"reviewer": rev, "stage": a.stage, "change": a.change, "model": model_of(rev), "round": s["round"],
-               "appsec_sha": lock, "files": {p: sha256_file(ROOT / p) for p in scope}, "produced": produced,
+               "appsec_sha": lock, "files": {p: artifact_hash(ROOT / p) for p in scope}, "produced": produced,
                "verdict": "open" if any(f["status"] == "open" for f in findings) else "allow", "findings": findings}
         path = ch / "reviews" / f"{STAGE_PREFIX[a.stage]}-{a.change}.{rev}.json"
         path.parent.mkdir(exist_ok=True)
@@ -439,6 +462,26 @@ def open_pr(branch: str) -> dict | None:
     return prs[0] if prs else None
 
 
+def secrets_scan(base: str) -> list[str]:
+    """CI's secrets scan (gitleaks, security/gitleaks.toml) on this stage's commits, before the push: in #115 a fake
+    token in a test failed CI twice (13 minutes). Findings as `path:line rule`; nothing found: []."""
+    report = TMP / "gitleaks.json"
+    TMP.mkdir(exist_ok=True)
+    try:
+        r = run("gitleaks", "git", "--no-banner", "--redact", "--config", "security/gitleaks.toml",
+                f"--log-opts={base}..HEAD", "--report-format", "json", "--report-path", str(report))
+    except FileNotFoundError:
+        return ["gitleaks is not installed on this Mac (brew install gitleaks): the owner installs it"]
+    if r.returncode == 0:
+        return []
+    try:
+        hits = json.loads(report.read_text() or "[]")
+    except (OSError, ValueError):
+        return [f"gitleaks failed: {(r.stderr or r.stdout).strip()[-300:]}"]
+    return [f"{h.get('File')}:{h.get('StartLine')} {h.get('RuleID')} (a test value that looks like a secret: build it "
+            "at run time or use an obviously fake one)" for h in hits][:20] or [f"gitleaks exit {r.returncode}"]
+
+
 def ship(a) -> int:
     feat, branch = feature(a.change), f"stage/{a.change}-{a.stage}"
     if run("git", "branch", "--show-current").stdout.strip() != branch:
@@ -448,6 +491,9 @@ def ship(a) -> int:
         r = run("git", "commit", "-m", a.title)
         if r.returncode:
             return out({"ok": False, "errors": [r.stderr.strip()[-300:]]})
+    leaks = secrets_scan(feat)
+    if leaks:  # same answer shape as a red CI check: the author fixes it, nothing was pushed
+        return out({"ok": False, "failed": ["secrets scan (local)"], "why": {"secrets scan (local)": leaks}})
     r = run("git", "push", "origin", branch)
     if r.returncode:
         return out({"ok": False, "errors": [r.stderr.strip()[-300:]]})
@@ -509,10 +555,10 @@ def final(a) -> int:
 def split(a) -> int:
     """docs/issues.md "Size": open the owner-approved parts in build order (ready, each blocked by the one before),
     label the big issue `split` and close it. Parts come from the readiness file, never from the session's own text."""
-    plan = json.loads((TMP / "intent-intent-readiness.json").read_text()).get("split") or {}
+    plan = json.loads((TMP / "design-intent-readiness.json").read_text()).get("split") or {}
     parts = plan.get("parts") or []
     if not plan.get("approved") or not 2 <= len(parts) <= 8:
-        return out({"ok": False, "errors": ["no approved split of 2-8 parts in .stage-tmp/intent-intent-readiness.json"]})
+        return out({"ok": False, "errors": ["no approved split of 2-8 parts in .stage-tmp/design-intent-readiness.json"]})
     made, prev = [], None
     for i, part in enumerate(parts, 1):
         body = f"{part['body']}\n\n---\nPart {i} of {len(parts)}, split from #{a.issue}."
