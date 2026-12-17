@@ -17,7 +17,7 @@ TF := terraform -chdir=infra
 # @@END:deploy@@
 BUILD_INFO ?= build/lambda/app/build_info.json
 
-.PHONY: venv lock fmt test ci-test test-api test-process test-web lint build-info
+.PHONY: venv lock fmt test test-files ci-test test-api test-process test-web lint build-info
 # @@IF:deploy@@
 .PHONY: build plan apply destroy
 # @@END:deploy@@
@@ -40,8 +40,18 @@ lock:
 
 test: test-api test-process test-web
 
+# Tests never talk to AWS: without this, boto3 looks for credentials at the EC2 metadata address, which the sandbox
+# blocks, and every test run waits on it (techmerio #115: 90-115 s per run in the sandbox, 11 s outside).
+export AWS_EC2_METADATA_DISABLED := true
+
 test-api:
 	cd api && $(PY) -m pytest -q
+
+# Only the named test files (the code author runs its own tests; the full suite runs once before the review):
+#   make test-files FILES="api/tests/test_a.py tests/process/test_b.py"
+test-files:
+	$(if $(filter api/%,$(FILES)),cd api && $(PY) -m pytest -q -- $(patsubst api/%,%,$(filter api/%,$(FILES))))
+	$(if $(filter tests/%,$(FILES)),$(PY) -I -B -m pytest -q -p no:cacheprovider -- $(filter tests/%,$(FILES)))
 
 # Frontend tests: built-in node:test, no dependency; Node >= 22.18 (type stripping).
 test-web:

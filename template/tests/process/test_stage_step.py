@@ -212,9 +212,9 @@ def test_split_opens_parts_in_order_blocked_and_closes_the_issue(tmp_path, monke
 
     monkeypatch.setattr(stage_step, "TMP", tmp_path)
     parts = [{"title": f"part {i}", "body": "## What and why\nx"} for i in (1, 2, 3)]
-    (tmp_path / "intent-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": False, "parts": parts}}))
+    (tmp_path / "design-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": False, "parts": parts}}))
     assert stage_step.main(["split", "--issue", "9"]) == 1  # not approved by the owner: nothing opened
-    (tmp_path / "intent-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": True, "parts": parts}}))
+    (tmp_path / "design-intent-readiness.json").write_text(json.dumps({"ready": False, "split": {"approved": True, "parts": parts}}))
     calls, num = [], iter(range(20, 30))
 
     def fake(*args, **kw):
@@ -246,3 +246,35 @@ def test_ship_says_why_ci_is_red_without_job_logs(monkeypatch):
     why = stage_step.why_failed("81", [{"name": "api: lint", "link": "https://github.com/o/r/actions/runs/9/job/153"}])
     assert why == {"api: lint": ["api/app/x.py:2 E501 Line too long (111 > 110)"],
                    "verify comment": ["named tests: test_x: not found"]}
+
+
+def test_start_design_uses_a_feature_branch_that_exists_only_on_github(tmp_path, monkeypatch, capsys):
+    """Rehearsal 2026-12-17: a clone without the local branch created it again from main and the push was refused."""
+    import subprocess
+
+    remote, root = tmp_path / "remote.git", tmp_path / "repo"
+    git = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True, text=True).stdout  # noqa: E731
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True)
+    git("config", "user.email", "t@example.org")
+    git("config", "user.name", "t")
+    (root / "docs/specs/0009-x").mkdir(parents=True)
+    (root / "docs/specs/0009-x/DESIGN-0009.md").write_text("x\n")
+    git("add", "-A")
+    git("commit", "-qm", "init")
+    git("remote", "add", "origin", str(remote))
+    git("push", "-q", "origin", "main")
+    git("checkout", "-q", "-b", "feature/0009-x")
+    (root / "on-feature.md").write_text("only on the feature branch\n")
+    git("add", "-A")
+    git("commit", "-qm", "feature work")
+    git("push", "-q", "origin", "feature/0009-x")
+    git("checkout", "-q", "main")
+    git("branch", "-D", "feature/0009-x")  # gone locally, still on GitHub
+    monkeypatch.setattr(stage_step, "ROOT", root)
+    monkeypatch.setattr(stage_step, "TMP", root / ".stage-tmp")
+    monkeypatch.setattr(stage_step, "py", lambda *a: subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(stage_step, "requirements", lambda c: root / ".stage-tmp/r.md")
+    assert stage_step.main(["start", "--change", "0009", "--slug", "x", "--stage", "design"]) == 0
+    assert git("rev-parse", "--abbrev-ref", "HEAD").strip() == "stage/0009-design"
+    assert (root / "on-feature.md").exists()  # built on GitHub's feature branch, not a new one from main

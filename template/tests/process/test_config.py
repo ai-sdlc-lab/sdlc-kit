@@ -46,16 +46,15 @@ def test_settings_deny_reads_state_and_key_files():
 # --- agents (D-04) -----------------------------------------------------------------------------
 
 SPEC_TABLE = {
-    "author": ("claude-sonnet-5-5", 60, {"Read", "Grep", "Glob", "Write", "Edit"}),
-    "intent-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob", "Write"}),
-    "spec-completeness": ("claude-haiku-4-5-20251001", 20, {"Read", "Grep", "Glob", "Write"}),
+    # Bash: only `make fmt` and `make test-files` (the hook refuses anything else; owner decision 2026-12-17)
+    "author": ("claude-sonnet-5-5", 60, {"Read", "Grep", "Glob", "Write", "Edit", "Bash"}),
     "architecture-conformance": ("claude-sonnet-5-5", 30, {"Read", "Grep", "Glob", "Write"}),
 }
 
 
 def test_agents_have_no_shell_or_network_tools():
     for p in list((ROOT / ".claude/agents").glob("*.md")) + list((ROOT / ".appsec-baseline/agents").glob("*.md")):
-        tools = {t.strip() for t in frontmatter(p)["tools"].split(",")}
+        tools = {t.strip() for t in frontmatter(p)["tools"].split(",")} - ({"Bash"} if p.name == "author.md" else set())
         assert not tools & {"Bash", "WebFetch", "WebSearch", "Agent"} and not any(t.startswith("mcp__") for t in tools), p.name
 
 
@@ -125,7 +124,7 @@ def test_review_schema_reviewer_enum_matches_stages_yml():
     stages = yaml.safe_load((ROOT / "stages.yml").read_text())["stages"]
     used = {r for s in stages.values() for r in s["reviewers"]} | set(stages["code"]["conditional"])
     enum = set(json.loads((ROOT / ".appsec-baseline/schemas/review-report.schema.json").read_text())["properties"]["reviewer"]["enum"])
-    assert used == enum
+    assert used <= enum  # the schema also keeps the reviewers of the old four stages (their reports stay valid)
 
 
 def test_skill_states_untrusted_input_rule():

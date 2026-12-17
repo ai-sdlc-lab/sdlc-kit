@@ -35,7 +35,7 @@ logical split (each part checkable on its own, earlier parts never need later on
   split: (1) ... (2) ... Reply OK or change it." Ask the other questions only for the parts, not now.
 
 ## Output
-Write with the Write tool to `.stage-tmp/intent-intent-readiness.json` exactly
+Write with the Write tool to `.stage-tmp/design-intent-readiness.json` exactly
 `{"ready": true|false, "questions": ["<plain question, why it matters>", ...], "split": null | {"approved": true|false,
 "parts": [{"title": "<outcome in a few words>", "body": "<the issue body for this part, docs/issues.md headings>"}]}}`
 (at most 6 questions, each at most 300 characters, except the split question; `ready` is true only with no questions

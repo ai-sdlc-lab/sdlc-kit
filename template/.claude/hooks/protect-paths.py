@@ -4,10 +4,11 @@
 Fails closed: any error or malformed input blocks (exit 2). Decisions:
 - deny (exit 2, reason on stderr), or ask (permissionDecision "ask", exit 0), or allow (exit 0, no output).
 - Subagents (`agent_id` present): default deny. Only the `author` may write, and only the current stage's
-  artifact (stage/<NNNN>-<stage> branch) or, at the code stage, files listed in this repo's PLAN section.
+  artifact (stage/<NNNN>-<stage> branch) or, at the code stage, files listed in this repo's steps (DESIGN or PLAN);
+  its only commands are `make fmt` and `make test-files FILES="..."`.
   A payload with `agent_type` but no `agent_id` is denied.
-- Main session: in runner sessions (SDLC_RUNNER_PAUSE set) it writes only decisions.md, `.stage-tmp/` and, at the
-  code stage, `.github/`; documents, code and tests are the authors' (lab-admin #47). TRACE-/THREAT- files only via stage/write_artifact.py; `.github/` only on a code-stage branch;
+- Main session: in runner sessions (SDLC_RUNNER_PAUSE set) it writes only decisions.md, its DESIGN, `.stage-tmp/`
+  and, at the code stage, `.github/`; documents, code and tests are the authors' (lab-admin #47). TRACE-/THREAT- files only via stage/write_artifact.py; `.github/` only on a code-stage branch;
   `.claude/`, CLAUDE.md, REVIEW.md, stages.yml, appsec-baseline.lock, `.appsec-baseline/` ask the owner;
   Bash: apply/destroy/seed denied, merges and pushes that may reach main ask, writes to protected paths ask.
 - Paths are compared case-insensitively (macOS file systems are).
@@ -40,9 +41,14 @@ ASK_PATHS = [
     ".vscode/*",
 ]  # compared against the case-folded path
 OWNER_MODES = {"default", "plan"}
-ARTIFACT = re.compile(r"^docs/specs/(?P<n>[0-9]{4})-[a-z0-9-]+/(?P<kind>INT|SPEC|PLAN|TRACE|THREAT)-(?P=n)\.md$", re.IGNORECASE)
-STAGE_BRANCH = re.compile(r"^stage/(?P<n>[0-9]{4})-(?P<stage>intent|spec|plan|code)$")
-STAGE_KIND = {"intent": "INT", "spec": "SPEC", "plan": "PLAN"}
+ARTIFACT = re.compile(r"^docs/specs/(?P<n>[0-9]{4})-[a-z0-9-]+/(?P<kind>INT|SPEC|PLAN|DESIGN|TRACE|THREAT)-(?P=n)\.md$", re.IGNORECASE)
+STAGE_BRANCH = re.compile(r"^stage/(?P<n>[0-9]{4})-(?P<stage>intent|spec|plan|design|code)$")
+STAGE_KIND = {"intent": "INT", "spec": "SPEC", "plan": "PLAN", "design": "DESIGN"}
+PLAN_KINDS = ("DESIGN", "PLAN")  # the document with the `## Repo:` steps: DESIGN (two stages) or PLAN (before)
+# The code author runs only these itself (formatting and its own test files); everything else is the main session's.
+# Every FILES word is a test file path (never a pytest option such as -p or --basetemp, never `..`).
+TEST_FILE = r"(?:api|tests)/(?:[A-Za-z0-9_][A-Za-z0-9_-]*/)*[A-Za-z0-9_][A-Za-z0-9_-]*\.py"
+AUTHOR_CMD = re.compile(rf'\s*make (fmt|test-files FILES=("{TEST_FILE}( {TEST_FILE}){{0,20}}"|{TEST_FILE}))\s*')
 APPLY = re.compile(r"\b(terraform|tofu)\b[^|;&]*\bapply\b|\bmake\b[^|;&]*\b(apply|destroy|seed)\b")
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b(?P<rest>[^|;&]*)")
 API_MERGE = re.compile(r"\bgh\s+api\b[^|;&]*(/merges?\b|pulls/[0-9]+/merge)")
@@ -128,7 +134,7 @@ def plan_files(root: Path, change: str) -> list[str]:
     sys.path.insert(0, str(root / ".appsec-baseline" / "stage"))
     from plan import steps  # noqa: PLC0415 - trusted checkout, imported only when needed
 
-    plans = sorted((root / "docs" / "specs").glob(f"{change}-*/PLAN-{change}.md"))
+    plans = [p for k in PLAN_KINDS for p in sorted((root / "docs" / "specs").glob(f"{change}-*/{k}-{change}.md"))]
     if not plans:
         return []
     rel = plans[0].relative_to(root).as_posix()
@@ -188,10 +194,10 @@ def check_file(root: Path, event: dict, rel: str, subagent: bool) -> None:
         protected = any(fnmatch.fnmatch(rel_cf, p) for p in ASK_PATHS) or rel_cf.startswith(".github/")
         if "/reviews/" in rel_cf or (m and m["kind"].upper() in ("TRACE", "THREAT")) or protected:
             deny(root, event, "author_scope", rel)
-        if m and m["kind"] == "PLAN" and m["n"] == n:
-            return  # the plan is updated in the same PR when the work departs from it
+        if m and m["kind"].upper() in PLAN_KINDS and m["n"] == n:
+            return  # the steps are updated in the same PR when the work departs from them
         if not any(glob_match(rel, f) for f in plan_files(root, n)):
-            deny(root, event, "author_scope", f"{rel} is not listed in this repo's section of PLAN-{n}.md")
+            deny(root, event, "author_scope", f"{rel} is not listed in this repo's steps (DESIGN-/PLAN-{n}.md)")
         step = step_scope(root, n)
         if step is not None and not any(glob_match(rel, f) for f in step["files"]):
             deny(root, event, "step_scope", f"{rel} is not a file of step {step.get('id')}; write only {', '.join(step['files'])}")
@@ -234,7 +240,8 @@ def in_temp_dir(path: str, root: Path) -> bool:
 
 
 CODE_PATH = re.compile(r"^\{?(api|web|infra[a-z-]*|scripts|tests|k8s)(/|,|\}|$)")
-RUNNER_MAIN_WRITES = re.compile(r"^(\.stage-tmp/.+|docs/specs/[0-9]{4}-[a-z0-9-]+/decisions\.md)$")
+# The main session writes the DESIGN itself (two-stage process); code, tests and other documents are the author's.
+RUNNER_MAIN_WRITES = re.compile(r"^(\.stage-tmp/.+|docs/specs/([0-9]{4})-[a-z0-9-]+/(decisions\.md|DESIGN-\2\.md))$")
 FULL_REQS = ".appsec-baseline/requirements/security-requirements.md"
 
 
@@ -246,12 +253,12 @@ def check_scope(root: Path, event: dict, rel: str) -> None:
     n, stage = b["n"], b["stage"]
     if stage in ("intent", "spec") and CODE_PATH.match(rel):
         deny(root, event, "read_scope", f"no code at the {stage} stage ({rel}): use docs/architecture.md")
-    if stage != "intent" and rel == FULL_REQS:
+    if stage not in ("intent", "design") and rel == FULL_REQS:  # the design decides which requirements apply
         deny(root, event, "read_scope", f"read .stage-tmp/{n}-requirements.md (the selected requirements), not the full file")
     m = re.match(r"^docs/specs/([0-9]{4})-", rel)
     if m and m.group(1) != n:
         deny(root, event, "read_scope", f"{rel} belongs to another change")
-    if stage == "code" and m and re.search(rf"/(INT|SPEC|PLAN|TRACE|THREAT)-{n}\.md$", rel) and step_scope(root, n) is not None:
+    if stage == "code" and m and re.search(rf"/(INT|SPEC|PLAN|DESIGN|TRACE|THREAT)-{n}\.md$", rel) and step_scope(root, n) is not None:
         deny(root, event, "read_scope", f"a step author reads .stage-tmp/{n}-step.json (its row and TRACE/THREAT lines), not {rel}")
 
 
@@ -311,9 +318,12 @@ def main() -> None:
         deny(root, event, "no_polling", "runner sessions wait inside one foreground call (each Bash call has 10 minutes); "
              "ship waits for CI itself; a subagent's result arrives by itself")
     if tool == "Bash":
-        if subagent:
-            deny(root, event, "subagent_no_shell", str(event.get("agent_type")))
         cmd = str(ti.get("command", ""))
+        if subagent:
+            if event.get("agent_type") == "author" and AUTHOR_CMD.fullmatch(cmd):
+                return  # formatting and its own tests, before it hands back (owner decision 2026-12-17)
+            deny(root, event, "subagent_no_shell", f"{event.get('agent_type')}: only the author, and only "
+                 'make fmt or make test-files FILES="..."')
         if os.environ.get("SDLC_RUNNER_PAUSE") and re.match(r"\s*(find|ls|cat|head|tail|grep|sleep|wc|tree)\b", cmd):
             deny(root, event, "no_exploration", "runner sessions run only the stage scripts, make, git and gh (SPEC-A4)")
         check_bash(root, event, cmd)

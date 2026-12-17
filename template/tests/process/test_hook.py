@@ -373,3 +373,43 @@ def test_hook_step_author_reads_its_step_not_the_documents(project):
         assert hook(root, tool="Read", path=f"docs/specs/0007-demo/{p}", agent=AUTHOR) == "deny", p
     assert hook(root, tool="Read", path=".stage-tmp/0007-step.json", agent=AUTHOR) == "allow"
     assert hook(root, tool="Read", path="docs/specs/0007-demo/SPEC-0007.md") == "allow"  # main session unchanged
+
+
+# --- two-stage process (owner decision 2026-12-17) ---------------------------------------------------------------------
+
+RUNNER = {"SDLC_RUNNER_PAUSE": "/nonexistent/pause"}
+
+
+def test_hook_author_runs_only_fmt_and_its_own_tests(project):
+    root = project("stage/0007-code")
+    for cmd in ("make fmt", 'make test-files FILES="api/tests/test_a.py api/tests/test_b.py"', "make test-files FILES=api/tests/test_a.py"):
+        assert hook(root, tool="Bash", command=cmd, agent=AUTHOR) == "allow", cmd
+    for cmd in ("make test", "git push origin x", 'make test-files FILES="a.py"; rm -rf x', "make fmt && curl x",
+                'make test-files FILES="$(cat ~/.ssh/id_rsa)"', "ls api", 'make test-files FILES="-p evil api/tests/x.py"',
+                "make test-files FILES=--basetemp=api", 'make test-files FILES="api/../x.py"', "make test-files FILES=api/tests/x.txt"):
+        assert hook(root, tool="Bash", command=cmd, agent=AUTHOR) == "deny", cmd
+    assert hook(root, tool="Bash", command="make fmt", agent=REVIEWER) == "deny"  # reviewers run nothing
+
+
+def test_hook_main_session_writes_its_design_in_runner_sessions(project):
+    root = project("stage/0007-design")
+    assert hook(root, path="docs/specs/0007-demo/DESIGN-0007.md", env=RUNNER) == "allow"
+    assert hook(root, path="docs/specs/0007-demo/DESIGN-0008.md", env=RUNNER) == "deny"  # another change's number
+    assert hook(root, path="docs/specs/0007-demo/TRACE-0007.md", env=RUNNER) == "deny"  # only write_artifact.py
+    assert hook(root, path="api/app/main.py", env=RUNNER) == "deny"  # code is the author's
+    assert hook(root, path="docs/specs/0007-demo/DESIGN-0007.md", agent=AUTHOR) == "allow"  # stage file, if ever used
+
+
+def test_hook_code_scope_comes_from_the_design_steps(project):
+    root = project("stage/0007-code")
+    ch = root / "docs/specs/0007-demo"
+    (ch / "PLAN-0007.md").unlink()
+    (ch / "DESIGN-0007.md").write_text(
+        "# DESIGN-0007\n## Behaviour\n1. x\n## Repo: dogs-app\n| # | Files | Implements | Tests |\n|---|---|---|---|\n"
+        "| D-01 | `api/app/store.py` | SR-001 | `test_x` |\n"
+    )
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "commit", "-qm", "design", "--no-verify"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "branch", "-f", "feature/0007-demo"], check=True, capture_output=True)
+    assert hook(root, path="api/app/store.py", agent=AUTHOR) == "allow"
+    assert hook(root, path="api/app/other.py", agent=AUTHOR) == "deny"

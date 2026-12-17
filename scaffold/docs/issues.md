@@ -60,7 +60,7 @@ Example: "Inventory of the GitHub org" is too big. As parts: (1) connect the Git
 sign-in token), (2) store repos and packages from a scheduled scan, (3) store the open alerts, (4) read API with
 role access, (5) the list and repo pages, (6) deploy and the 5-minute schedule. Each is blocked by the one before it.
 
-The intent stage checks the size too: if an issue is still too big, it proposes a split in a comment instead of
+The design stage checks the size too (its readiness check, before anything is written): if an issue is still too big, it proposes a split in a comment instead of
 building. Reply in a comment that you approve the split (or change it) and add `ready` again; it then opens the part
 issues, links them, and closes the big one.
 
@@ -85,7 +85,7 @@ If B only needs part of A, say so in B's Notes.
 |---|---|---|
 | `ready` | you | complete, go ahead |
 | `in-progress` | runner | a `/stage` run is working on it |
-| `needs-answer` | runner | the intent stage has questions; they're in a comment |
+| `needs-answer` | runner | the readiness check has questions; they're in a comment |
 | `in-review` | runner | the final PR is open; your turn to review and merge |
 | `stage-failed` | runner | the run stopped with an error (comment says why); nothing new starts until you remove it |
 
