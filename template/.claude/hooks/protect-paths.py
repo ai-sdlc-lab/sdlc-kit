@@ -141,9 +141,12 @@ def plan_files(root: Path, change: str) -> list[str]:
     feature = next(iter(sorted(b for b in git_lines(root, "branch", "--list", f"feature/{change}-*"))), "")
     if not feature:
         return []
+    # The committed steps on the stage branch (HEAD), never the working tree the author can edit. The author can't
+    # commit; the main session commits `## Repo:` row updates at the code stage, which need no new design review
+    # (stage skill, code step 4). Reading only the feature branch made those updates useless (techmerio #116).
     text = subprocess.run(
-        ["git", "-C", str(root), "show", f"{feature}:{rel}"], capture_output=True, text=True, check=False, timeout=10
-    ).stdout  # the reviewed plan on the feature branch, never the working tree the author can edit
+        ["git", "-C", str(root), "show", f"HEAD:{rel}"], capture_output=True, text=True, check=False, timeout=10
+    ).stdout
     repo = repo_name(root, feature)
     if not repo:  # steps(text, "") would return every repo's section
         return []
