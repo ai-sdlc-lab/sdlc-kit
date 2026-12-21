@@ -146,11 +146,20 @@ def test_hook_denies_ask_class_outside_default_mode(project):
         assert hook(root, tool="Bash", command="gh pr merge 3", extra={"permission_mode": mode}) == "deny", mode
 
 
-def test_hook_author_scope_comes_from_feature_branch_plan(project):
+def test_hook_author_scope_ignores_uncommitted_step_edits(project):
     root = project("stage/0007-code")
     plan = root / "docs/specs/0007-demo/PLAN-0007.md"
     plan.write_text(plan.read_text() + "| D-02 | `Makefile` | SR-002 | `test_y` |\n")  # edited in the working tree only
     assert hook(root, path="Makefile", agent=AUTHOR) == "deny"
+
+
+def test_hook_author_scope_takes_committed_step_updates(project):
+    """techmerio #116: a `## Repo:` row the main session committed on the stage branch counts (no new design review)."""
+    root = project("stage/0007-code")
+    plan = root / "docs/specs/0007-demo/PLAN-0007.md"
+    plan.write_text(plan.read_text() + "| D-02 | `Makefile` | SR-002 | `test_y` |\n")
+    subprocess.run(["git", "-C", str(root), "commit", "-qam", "steps", "--no-verify"], check=True, capture_output=True)
+    assert hook(root, path="Makefile", agent=AUTHOR) == "allow"
 
 
 def test_hook_author_scope_uses_repo_name_from_stages_yml(project):
